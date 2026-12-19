@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Reyes Tramposos</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Pixelify+Sans:wght@400;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="css/estilo.css">
+</head>
+<body>
+<div id="cargando">Cargando…</div>
+
+<!-- La partida: solo el escenario y lo mínimo para jugar -->
+<main id="juego" hidden>
+  <div id="escenario">
+    <div id="fondo">
+      <canvas id="retrato"></canvas>
+      <div class="luz" id="luzAntorcha"></div>
+      <div class="luz" id="luzCristal"></div>
+    </div>
+    <div id="penumbra"></div>
+    <canvas id="escena"></canvas>
+    <canvas id="garra"></canvas>
+    <div id="burbuja" hidden></div>
+    <div id="cartel" hidden></div>
+  </div>
+
+  <aside id="panelDer" class="panel">
+    <div id="estado"></div>
+    <button id="btnReiniciar" type="button">Reiniciar</button>
+    <button id="btnMenu" type="button">Cambiar de rival</button>
+  </aside>
+</main>
+
+<!-- Elegir rival -->
+<div id="menu" class="telon" hidden>
+  <div class="marco">
+    <h1>Reyes Tramposos</h1>
+    <p>Ajedrez contra jefes que hacen trampa. Elige a tu rival.</p>
+    <div id="cartas"></div>
+  </div>
+</div>
+
+<!-- Antes de la partida: quién es el rival, su trampa y el nivel -->
+<div id="ficha" class="telon" hidden>
+  <div class="marco ficha">
+    <div id="fichaFoto"></div>
+    <div class="fichaTexto">
+      <div class="rotulo">Tu rival</div>
+      <h2 id="fichaNombre"></h2>
+      <div id="fichaTitulo"></div>
+      <div class="rotulo">Su trampa</div>
+      <div id="fichaTrampa"></div>
+      <div class="rotulo">Nivel</div>
+      <div id="niveles"></div>
+      <div class="botones">
+        <button id="btnJugar" type="button" class="principal">Jugar</button>
+        <button id="btnVolver" type="button">Volver</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div id="fin" class="telon tenue" hidden>
+  <div class="marco chico">
+    <h2 id="finTitulo"></h2>
+    <p id="finTexto"></p>
+    <div class="botones">
+      <button id="btnRevancha" type="button">Revancha</button>
+      <button id="btnOtro" type="button">Elegir otro rival</button>
+    </div>
+  </div>
+</div>
+
+<script src="js/motor.js"></script>
+<script src="js/jefes.js"></script>
+<script src="js/juego.js"></script>
+</body>
+</html>
