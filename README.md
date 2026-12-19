@@ -1,27 +1,41 @@
 # Reyes Tramposos
 
 Ajedrez de uno contra uno, en el navegador, contra jefes que hacen trampa. Cada jefe tiene su propio poder
-y lo usa cuando le conviene, no al azar.
+y lo usa cuando le conviene, no al azar. Pensado para celular en vertical.
 
-- El escenario es el retrato en pixel art del jefe, que se mueve un poco.
+Se juega en: https://eliothcruz.github.io/Ajedrez/
+
+- El escenario es el retrato en pixel art del jefe, que se mueve: tentáculos, llamas, lluvia, luciérnagas.
 - El tablero y las piezas van en 3D sobre la mesa.
+- Los efectos de las trampas se dibujan con la misma rejilla de pixeles que el retrato.
 - Hay cinco niveles de dificultad.
 
-## Cómo jugar
+## Jefes que ya se pueden jugar
 
-En Windows, doble clic en `jugar.bat` (necesita Python instalado e internet). Se abre en el navegador.
+| Jefe | Trampa |
+|---|---|
+| Capitán del Mar | Un tentáculo cambia uno de sus peones por un alfil |
+| Diablo de Arena | Una tormenta esconde sus piezas en medio tablero |
+| Rey de Piedra | Convierte en piedra una pieza tuya |
+| El Conde | Sus murciélagos se llevan un peón tuyo a su bando |
+| Rey Cuervo | Sus cuervos mueven una pieza extra |
+| Rey del Bosque | Hace crecer raíces que cierran el paso |
+| Rey del Inframundo | Revive una pieza capturada |
+| El Relojero | Deshace tu última jugada |
+| Bruja del Pantano | Intercambia dos piezas tuyas |
+| La Sirena | Su canto arrastra una pieza tuya hacia ella |
 
-De otra forma: sirve esta carpeta con cualquier servidor web local y abre `index.html`.
+Los otros quince ya tienen retrato y aparecen como "Próximamente".
+
+## Cómo abrirlo en la compu
+
+En Windows, doble clic en `jugar.bat` (necesita Python instalado e internet).
 
 ## Qué hay en cada carpeta
 
 - `js/motor.js`: las reglas del ajedrez y el rival.
-- `js/jefes.js`: los jefes, sus trampas y los niveles.
+- `js/jefes.js`: los jefes, su ambiente, sus trampas y los niveles.
 - `js/juego.js`: lo que se ve y cómo transcurre la partida.
-- `arte/`: los retratos de los jefes. `arte/LEEME.md` explica cómo debe ser cada imagen.
-- `pruebas/`: comprobaciones de las reglas y de las trampas (`node pruebas/motor.prueba.js`).
-
-## Estado
-
-Prototipo. Jefe jugable: Capitán del Mar. Rey de Piedra y Rey Cuervo están programados pero bloqueados
-hasta tener su retrato.
+- `arte/`: los retratos. `arte/LEEME.md` explica cómo añadir uno.
+- `herramientas/reducir.js`: pasa un retrato grande a su tamaño real de pixel art.
+- `pruebas/`: comprobaciones de las reglas y de las trampas (`node pruebas/jefes.prueba.js`).

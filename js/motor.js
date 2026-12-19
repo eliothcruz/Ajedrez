@@ -5,7 +5,10 @@
 (function (g) {
   'use strict';
   const P = 1, N = 2, B = 3, R = 4, Q = 5, K = 6;
-  const VAL = [0, 100, 320, 330, 500, 900, 0];
+  /* 7 = obstáculo (raíces, etc.): ocupa la casilla y no es de nadie. Siempre lleva su contador en "stone",
+     así que el motor lo trata como una pieza de piedra: no se mueve, no ataca y no se captura. */
+  const OBST = 7;
+  const VAL = [0, 100, 320, 330, 500, 900, 0, 0];
   const tipo = p => p & 7;
   const color = p => p >> 3;            // 0 = blancas, 1 = negras
   const DN = [[1, 2], [2, 1], [2, -1], [1, -2], [-1, -2], [-2, -1], [-2, 1], [-1, 2]];
@@ -185,7 +188,7 @@
     let v = 0;
     for (let sq = 0; sq < 64; sq++) {
       const p = b[sq];
-      if (!p) continue;
+      if (!p || p === OBST) continue;
       const t = tipo(p), c = color(p), f = sq & 7, r = c === 0 ? (sq >> 3) : 7 - (sq >> 3);
       const cen = 3.5 - Math.max(Math.abs(f - 3.5), Math.abs(r - 3.5));
       let x = VAL[t];
@@ -259,7 +262,7 @@
     return n;
   }
 
-  const Motor = { P, N, B, R, Q, K, VAL, tipo, color, nuevo, desdeFEN, clonar, rey, atacada, legales, mover, enJaque, evaluar, buscar, perft };
+  const Motor = { P, N, B, R, Q, K, OBST, VAL, tipo, color, nuevo, desdeFEN, clonar, rey, atacada, legales, mover, enJaque, evaluar, buscar, perft };
   g.Motor = Motor;
   if (typeof module !== 'undefined' && module.exports) module.exports = Motor;
 })(typeof globalThis !== 'undefined' ? globalThis : this);

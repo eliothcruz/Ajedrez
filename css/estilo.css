@@ -1,72 +1,81 @@
-:root { --acento: #49d7e6; --calido: #e8a33d; --tinta: #d7e3f4; --noche: #0c1424; --borde: #26395a; --fondo: #05080f; }
-* { box-sizing: border-box; }
+:root { --acento: #49d7e6; --calido: #e8a33d; --tinta: #d7e3f4; --noche: #0c1424; --borde: #26395a; --fondo: #05080f; --w: 100vw; }
+* { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
 [hidden] { display: none !important; }
 html, body { margin: 0; height: 100%; overflow: hidden; background: var(--fondo); color: var(--tinta);
-  font-family: "Pixelify Sans", "Lucida Console", monospace; font-size: 17px; }
+  font-family: "Pixelify Sans", "Lucida Console", monospace; font-size: 17px; overscroll-behavior: none; }
 
 #cargando { position: fixed; inset: 0; display: grid; place-items: center; padding: 24px; text-align: center; }
 
-/* ---------- la partida: escenario al centro, un panel pequeño a la derecha ---------- */
-#juego { position: fixed; inset: 0; display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); gap: 18px; align-items: center; padding: 0 14px;
-  background: radial-gradient(ellipse at 50% 40%, #0d1a2e 0%, var(--fondo) 70%); }
-#escenario { grid-column: 2; position: relative; height: 100vh; aspect-ratio: 7 / 10; overflow: hidden; background: #070b14;
-  box-shadow: 0 0 0 4px #000, 0 0 0 8px var(--borde), 0 0 60px rgba(0, 0, 0, .8); }
-#panelDer { grid-column: 3; justify-self: start; }
+/* ---------- la partida: un escenario vertical que llena la pantalla ----------
+   El ancho manda: el retrato ocupa todo el ancho arriba, el tablero queda debajo y lo que sobre de alto
+   es más mesa, donde va el aviso de a quién le toca. En una pantalla ancha el escenario queda centrado. */
+#juego { position: fixed; inset: 0; display: grid; justify-items: center; background: radial-gradient(ellipse at 50% 40%, #0d1a2e 0%, var(--fondo) 70%); }
+#escenario { position: relative; height: 100vh; height: 100dvh; width: min(100vw, calc((100vh - 64px) * 0.7)); width: min(100vw, calc((100dvh - 64px) * 0.7));
+  overflow: hidden; background: #070b14; box-shadow: 0 0 0 4px #000, 0 0 60px rgba(0, 0, 0, .8); }
+#escenario.temblor { animation: temblor .45s steps(9); }
+@keyframes temblor { 0%, 100% { transform: none; } 15% { transform: translate(-4px, 2px); } 30% { transform: translate(4px, -3px); } 45% { transform: translate(-3px, -2px); } 60% { transform: translate(3px, 3px); } 80% { transform: translate(-2px, 1px); } }
 
 /* el retrato del jefe y su ambiente */
-#fondo { position: absolute; left: 0; top: 0; width: 100%; aspect-ratio: 7 / 8; }
+#fondo { position: absolute; left: 0; top: 0; width: 100%; aspect-ratio: 7 / 8; overflow: hidden; }
 #retrato, #garra { position: absolute; image-rendering: pixelated; pointer-events: none; }
-.luz { position: absolute; width: 34%; aspect-ratio: 1; transform: translate(-50%, -50%); border-radius: 50%; pointer-events: none; mix-blend-mode: screen; }
-#luzAntorcha { background: radial-gradient(circle, rgba(255, 170, 60, .5) 0%, rgba(255, 140, 40, .16) 40%, transparent 70%); animation: llama 1.3s steps(5) infinite; }
-#luzCristal { width: 46%; background: radial-gradient(circle, rgba(70, 220, 235, .3) 0%, rgba(60, 200, 230, .1) 45%, transparent 70%); animation: pulso 3.2s steps(6) infinite alternate; }
+.luz { position: absolute; aspect-ratio: 1; transform: translate(-50%, -50%); border-radius: 50%; pointer-events: none; mix-blend-mode: screen; }
+.luz.llama { animation: llama 1.3s steps(5) infinite; }
+.luz.pulso { animation: pulso 3.2s steps(6) infinite alternate; }
+#fondo.lista .luz.pulso { animation-duration: .7s; filter: brightness(1.7); }
 @keyframes llama { 0% { opacity: .75; } 20% { opacity: 1; } 40% { opacity: .6; } 60% { opacity: .9; } 80% { opacity: .7; } 100% { opacity: .95; } }
-@keyframes pulso { from { opacity: .45; } to { opacity: 1; } }
-#penumbra { position: absolute; inset: 0; pointer-events: none;
-  background: radial-gradient(ellipse at 50% 38%, transparent 45%, rgba(3, 6, 12, .7) 100%); }
+@keyframes pulso { from { opacity: .4; } to { opacity: 1; } }
+#penumbra { position: absolute; left: 0; top: 0; width: 100%; aspect-ratio: 7 / 8; pointer-events: none;
+  background: radial-gradient(ellipse at 50% 45%, transparent 45%, rgba(3, 6, 12, .65) 100%); }
 #escena { position: absolute; inset: 0; width: 100%; height: 100%; display: block; image-rendering: pixelated; touch-action: none; cursor: pointer; }
 
-/* ---------- marcos de pixel art ---------- */
-.panel, .marco, #burbuja { background: var(--noche); border: 4px solid var(--borde);
-  box-shadow: 0 0 0 4px #000, 4px 4px 0 4px rgba(0, 0, 0, .55); }
-.panel { width: 100%; max-width: 230px; min-width: 0; padding: 14px 16px 16px; overflow-wrap: anywhere; }
-.rotulo { font-size: 13px; letter-spacing: 2px; text-transform: uppercase; color: var(--calido); margin: 0 0 4px; }
-.rotulo:not(:first-child) { margin-top: 16px; }
-#estado { font-size: 20px; line-height: 1.25; min-height: 50px; margin-bottom: 8px; }
-#estado.alerta { color: var(--calido); font-weight: 700; }
+/* ---------- lo poco que hay encima del escenario ---------- */
+.marco, #burbuja, #opciones { background: var(--noche); border: 4px solid var(--borde); box-shadow: 0 0 0 4px #000, 4px 4px 0 4px rgba(0, 0, 0, .55); }
+#estado { position: absolute; left: 0; right: 0; top: calc(var(--w) * 1.405); text-align: center; pointer-events: none;
+  font-size: clamp(18px, calc(var(--w) * 0.055), 30px); font-weight: 700; color: #f3ead3;
+  text-shadow: 2px 0 0 #000, -2px 0 0 #000, 0 2px 0 #000, 0 -2px 0 #000, 3px 3px 0 #000; }
+#estado.alerta { color: var(--calido); }
 
 button { font: inherit; font-weight: 600; color: var(--tinta); background: #1b2c49; border: 4px solid #3b5a8c; padding: 6px 12px;
   cursor: pointer; box-shadow: 0 4px 0 #000; }
 button:hover { border-color: var(--calido); color: #fff; }
 button:active { transform: translateY(4px); box-shadow: none; }
 button.principal { background: #7a4a12; border-color: var(--calido); color: #fff3d6; font-size: 22px; padding: 8px 26px; }
-.panel button { display: block; width: 100%; margin-top: 10px; }
+button.suave { background: transparent; border-color: var(--borde); box-shadow: none; }
 
-#burbuja { position: absolute; left: 5%; right: 5%; top: 3%; padding: 8px 12px; font-size: clamp(14px, 2.4vh, 22px); font-weight: 600;
-  line-height: 1.2; text-align: center; color: #f3ead3; border-color: var(--calido); pointer-events: none; z-index: 3; }
-#cartel { position: absolute; left: 0; right: 0; top: 40%; text-align: center; pointer-events: none; font-weight: 700; z-index: 3;
-  font-size: clamp(30px, 7.5vh, 76px); line-height: .95; text-transform: uppercase; color: var(--calido);
+#btnTuerca { position: absolute; right: 10px; top: 10px; top: calc(10px + env(safe-area-inset-top)); width: 48px; height: 48px; padding: 6px; display: grid; place-items: center; z-index: 4;
+  background: rgba(12, 20, 36, .82); }
+#btnTuerca svg { width: 100%; height: 100%; display: block; }
+#opciones { position: absolute; right: 10px; top: 66px; top: calc(66px + env(safe-area-inset-top)); z-index: 5; display: grid; gap: 10px; padding: 12px; width: min(240px, 70%); }
+#opciones button { width: 100%; }
+
+#burbuja { position: absolute; left: 10px; right: 70px; top: 10px; top: calc(10px + env(safe-area-inset-top)); padding: 8px 12px; z-index: 3;
+  font-size: clamp(14px, calc(var(--w) * 0.042), 21px); font-weight: 600; line-height: 1.2; text-align: center; color: #f3ead3; border-color: var(--calido); pointer-events: none; }
+#cartel { position: absolute; left: 0; right: 0; top: calc(var(--w) * 0.42); text-align: center; pointer-events: none; font-weight: 700; z-index: 3;
+  font-size: clamp(28px, calc(var(--w) * 0.12), 76px); line-height: .95; text-transform: uppercase; color: var(--calido);
   text-shadow: 4px 0 0 #000, -4px 0 0 #000, 0 4px 0 #000, 0 -4px 0 #000, 4px 4px 0 #000, -4px 4px 0 #000, 6px 8px 0 rgba(0, 0, 0, .6);
   animation: cartel 1.9s steps(14) both; }
 @keyframes cartel { 0% { opacity: 0; transform: translateY(18%); } 14% { opacity: 1; transform: none; } 82% { opacity: 1; transform: none; } 100% { opacity: 0; transform: translateY(-14%); } }
 
 /* ---------- pantallas aparte: elegir rival, ficha del rival, final ---------- */
-.telon { position: fixed; inset: 0; display: grid; place-items: center; padding: 16px; overflow: auto;
+.telon { position: fixed; inset: 0; display: grid; place-items: center; padding: 14px; overflow: auto;
   background: radial-gradient(ellipse at 50% 35%, #10203a 0%, var(--fondo) 75%); }
 .telon.tenue { background: rgba(3, 6, 12, .72); }
-.marco { width: min(900px, 100%); padding: 22px 24px 26px; text-align: center; }
+.marco { width: min(980px, 100%); padding: 20px 20px 24px; text-align: center; }
 .marco.chico { width: min(440px, 100%); }
-.marco h1 { margin: 0 0 4px; font-size: 44px; font-weight: 700; color: var(--calido); text-shadow: 4px 4px 0 #000; }
+.marco h1 { margin: 0 0 4px; font-size: clamp(30px, 8vw, 44px); font-weight: 700; color: var(--calido); text-shadow: 4px 4px 0 #000; }
 .marco h2 { margin: 0 0 8px; font-size: 30px; color: var(--acento); }
-.marco p { margin: 0 0 18px; opacity: .88; }
-#cartas { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 18px; }
-.carta { display: block; padding: 10px; text-align: center; background: #0a101c; }
-.carta .foto { width: 100%; aspect-ratio: 7 / 6; background-size: cover; background-position: 50% 22%; image-rendering: pixelated;
-  border: 4px solid #000; display: grid; place-items: center; font-size: 64px; color: #26395a; background-color: #070b14; }
-.carta .n { font-size: 22px; font-weight: 700; margin-top: 10px; color: var(--acento); }
-.carta .t { font-size: 14px; opacity: .75; }
-.carta:disabled { cursor: default; opacity: .6; box-shadow: none; border-color: var(--borde); }
+.marco p { margin: 0 0 16px; opacity: .88; }
+.rotulo { font-size: 13px; letter-spacing: 2px; text-transform: uppercase; color: var(--calido); margin: 0 0 4px; }
+.rotulo:not(:first-child) { margin-top: 16px; }
+#cartas { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 14px; }
+.carta { display: block; padding: 8px; text-align: center; background: #0a101c; }
+.carta .foto { width: 100%; aspect-ratio: 7 / 6; background-size: cover; background-position: 50% 22%; image-rendering: pixelated; border: 4px solid #000; background-color: #070b14; }
+.carta .n { font-size: 18px; font-weight: 700; line-height: 1.05; margin-top: 8px; color: var(--acento); }
+.carta .t { font-size: 13px; opacity: .75; margin-top: 2px; }
+.carta:disabled { cursor: default; box-shadow: none; border-color: var(--borde); }
 .carta:disabled:hover { border-color: var(--borde); color: var(--tinta); }
-.carta:disabled .n { color: var(--tinta); }
+.carta:disabled .foto { filter: grayscale(.85) brightness(.5); }
+.carta:disabled .n { color: var(--tinta); opacity: .7; }
 .botones { display: flex; gap: 12px; justify-content: center; flex-wrap: wrap; }
 
 .marco.ficha { width: min(820px, 100%); display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 6fr); gap: 24px; text-align: left; align-items: center; }
@@ -79,15 +88,12 @@ button.principal { background: #7a4a12; border-color: var(--calido); color: #fff
 #niveles button.elegido { background: var(--acento); border-color: #c9fbff; color: #06202a; }
 .ficha .botones { justify-content: flex-start; margin-top: 22px; align-items: center; }
 
-/* ---------- pantallas angostas: escenario arriba, panel abajo ---------- */
-@media (max-aspect-ratio: 23/20) {
-  #juego { grid-template-columns: 1fr; grid-template-rows: auto auto; align-content: start; gap: 10px; padding: 0 8px 8px; }
-  #escenario { grid-column: 1; grid-row: 1; justify-self: center; height: auto; width: min(100vw, calc((100vh - 120px) * 0.7)); }
-  #panelDer { grid-column: 1; grid-row: 2; justify-self: stretch; max-width: none; padding: 8px 10px 10px;
-    display: grid; grid-template-columns: 1fr auto auto; gap: 8px; align-items: center; }
-  #estado { min-height: 0; font-size: 17px; margin: 0; }
-  .panel button { margin: 0; width: auto; padding: 4px 8px; }
-  .marco.ficha { grid-template-columns: 1fr; text-align: center; gap: 12px; }
-  #fichaFoto { width: min(46vw, 220px); justify-self: center; }
+@media (max-aspect-ratio: 1/1) {
+  .telon { place-items: start center; }
+  .marco { padding: 14px 12px 18px; }
+  #cartas { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+  .marco.ficha { grid-template-columns: 1fr; text-align: center; gap: 10px; }
+  #fichaFoto { width: min(58vw, 260px); justify-self: center; }
+  .ficha h2 { font-size: 30px; }
   #niveles, .ficha .botones { justify-content: center; }
 }

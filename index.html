@@ -2,7 +2,8 @@
 <html lang="es">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#05080f">
 <title>Reyes Tramposos</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -12,26 +13,24 @@
 <body>
 <div id="cargando">Cargando…</div>
 
-<!-- La partida: solo el escenario y lo mínimo para jugar -->
+<!-- La partida: el escenario ocupa toda la pantalla, pensado para celular en vertical -->
 <main id="juego" hidden>
   <div id="escenario">
-    <div id="fondo">
-      <canvas id="retrato"></canvas>
-      <div class="luz" id="luzAntorcha"></div>
-      <div class="luz" id="luzCristal"></div>
-    </div>
+    <div id="fondo"><canvas id="retrato"></canvas></div>
     <div id="penumbra"></div>
     <canvas id="escena"></canvas>
     <canvas id="garra"></canvas>
     <div id="burbuja" hidden></div>
     <div id="cartel" hidden></div>
-  </div>
-
-  <aside id="panelDer" class="panel">
     <div id="estado"></div>
-    <button id="btnReiniciar" type="button">Reiniciar</button>
-    <button id="btnMenu" type="button">Cambiar de rival</button>
-  </aside>
+    <button id="btnTuerca" type="button" aria-label="Opciones"></button>
+    <div id="opciones" hidden>
+      <button id="btnReiniciar" type="button">Reiniciar</button>
+      <button id="btnMenu" type="button">Cambiar de rival</button>
+      <button id="btnRendirse" type="button">Rendirme</button>
+      <button id="btnSeguir" type="button" class="suave">Seguir jugando</button>
+    </div>
+  </div>
 </main>
 
 <!-- Elegir rival -->
