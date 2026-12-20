@@ -1,28 +1,36 @@
 /* Reyes Tramposos: lo que se ve y cómo transcurre la partida.
 
    - El escenario es vertical y llena la pantalla (pensado para celular). Arriba, el retrato del jefe en pixel art,
-     que se mueve; abajo, la mesa con el tablero y las piezas en 3D.
-   - Todo lo que es pixel art (retrato, partículas, efectos de las trampas) se dibuja sobre la MISMA rejilla de
-     celdas que el retrato, para que nada desentone.
-   - El 3D se dibuja a baja resolución y se amplía sin suavizar. */
+     que se mueve; abajo, la mesa con el tablero.
+   - Las piezas de cada jefe son sprites de pie sobre el tablero. Tú empiezas con unas básicas (3D) y te quedas
+     con las de cada jefe al vencerlo; también le robas su poder.
+   - Todo lo que es pixel art (retrato, partículas, efectos) se dibuja sobre la MISMA rejilla de celdas del retrato. */
 (function () {
   'use strict';
   const M = window.Motor, J = window.Jefes;
   const $ = id => document.getElementById(id);
   const CDN = 'https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js';
-  const ANCHO_LOGICO = 440;                 // pixeles de ancho con que se dibuja el 3D
-  const ASPECTO = 0.7;                      // encuadre base de la cámara (ancho / alto); lo que sobra de alto es más mesa
+  const ANCHO_LOGICO = 560;                 // pixeles de ancho con que se dibuja el 3D
 
   let T, renderer, scene, camera, rayo, luzCalida;
   let st = null, jefe = null, carga = 0, espera = 0, bloqueado = true, terminado = false, partida = 0;
   let nivel = 1, elegido = null;
   let sel = -1, movsSel = [];
-  let niebla = null, caidas = [], antes = null, vetada = null;      // estado de las trampas
+  let niebla = null, caidas = [], antes = null, vetada = null;                 // estado de las trampas del jefe
+  let miPoder = null, miCarga = 0, apuntando = null, doble = false, ciegoJefe = 0, antesJefe = null, caidasMias = [];   // y de tu poder
   let agitacion = 0, enojoHasta = 0;
   const piezas = new Array(64).fill(null);
-  const geos = {}, mats = {};
-  let marcas = [], marcaSel, marcasUlt = [];
+  const geos = {}, mats = {}, hojas = {};
+  let marcas = [], marcasObj = [], marcaSel, marcasUlt = [];
   const anims = [];
+
+  /* ---------- lo que se guarda en este aparato: a quién venciste y qué llevas puesto ---------- */
+  const leer = (clave, defecto) => { try { return JSON.parse(localStorage.getItem(clave)) || defecto; } catch (e) { return defecto; } };
+  const guardar = (clave, v) => { try { localStorage.setItem(clave, JSON.stringify(v)); } catch (e) { /* sin almacenamiento: se juega igual */ } };
+  let progreso = leer('reyes.progreso', {}), equipo = leer('reyes.equipo', { piezas: null, poder: null });
+  const logro = id => (typeof progreso[id] === 'number' ? progreso[id] : -1);          // nivel más alto en que lo venciste
+  const jefePorId = id => J.lista.find(j => j.id === id);
+  const tengoPiezas = id => J.premio(logro(id)).piezas, tengoPoder = id => J.premio(logro(id)).poder && !!J.poderes[id];
 
   /* ---------- utilidades ---------- */
   const px = sq => (sq & 7) - 3.5;
@@ -118,8 +126,7 @@
           out[q] = base[s]; out[q + 1] = base[s + 1]; out[q + 2] = base[s + 2];
         }
     }
-    /* partículas de un pixel */
-    for (const e of ret.emisores) {
+    for (const e of ret.emisores) {                                   // partículas de un pixel
       let n = e.ritmo * (1 + ag);
       n = Math.floor(n) + (Math.random() < n % 1 ? 1 : 0);
       while (n-- > 0) {
@@ -228,7 +235,7 @@
     }
   }
 
-  /* El tentáculo del Capitán, con los colores y el trazo de los de su retrato. k = cuánto ha salido (0 a 1). */
+  /* El tentáculo del Capitán, con los colores y el trazo de los de su retrato. dat.k = cuánto ha salido (0 a 1). */
   function capaTentaculo(dat) {
     return (pix, t, cols, rows) => {
       const k = dat.k;
@@ -287,7 +294,7 @@
     const z = niebla;
     z.quitar = agregarCapa((pix, t) => {
       const x0 = z.zona === 'izq' ? -4.1 : 0, x1 = z.zona === 'izq' ? 0 : 4.1;
-      const pts = [celdaDe(x0, 0, 4.1), celdaDe(x1, 0, 4.1), celdaDe(x1, 1.5, -4.1), celdaDe(x0, 1.5, -4.1)];
+      const pts = [celdaDe(x0, 0, 4.1), celdaDe(x1, 0, 4.1), celdaDe(x1, 1.3, -4.1), celdaDe(x0, 1.3, -4.1)];
       rellenar(pts, (q, r) => {
         const v = Math.sin(q * 0.5 + t * 2.2 + Math.sin(r * 0.35 + t)) * 0.5 + Math.sin(r * 0.7 - t * 1.4 + q * 0.15) * 0.5;
         if (((q + r + Math.floor(t * 4)) & 1) === 0 && v < -0.1) return;        // huecos por donde se entrevén tus piezas
@@ -298,8 +305,9 @@
   function quitarNiebla() { if (niebla && niebla.quitar) niebla.quitar(); niebla = null; }
 
   /* =====================================================================
-     EL TABLERO Y LAS PIEZAS EN 3D
+     EL TABLERO Y LAS PIEZAS
      ===================================================================== */
+  /* Piezas básicas (3D): las tuyas hasta que le ganes sus piezas a algún jefe. */
   const PERFIL = {
     peon: [[0, 0], [.33, 0], [.34, .07], [.27, .12], [.15, .20], [.12, .37], [.19, .42], [.12, .47], [.21, .57], [.23, .67], [.19, .78], [.09, .85], [0, .87]],
     torre: [[0, 0], [.37, 0], [.37, .09], [.28, .14], [.22, .22], [.20, .54], [.28, .59], [.29, .85], [.22, .85], [.22, .75], [0, .75]],
@@ -329,7 +337,71 @@
     const monton = new T.SphereGeometry(.34, 7, 5); monton.scale(1.2, .35, 1.2); monton.translate(0, .06, 0);
     geos.raiz = [brote(.17, .85, .32, 0, -.12, .05), brote(.14, .66, -.5, 1, .15, -.1), brote(.12, .52, .45, 2.4, .02, .2), monton];
     geos.moneda = new T.CylinderGeometry(.3, .3, .1, 10);
+    geos.sombra = new T.CircleGeometry(.36, 12); geos.sombra.rotateX(-Math.PI / 2);
   }
+
+  /* Las piezas de un jefe: una hoja con 6 columnas (rey, dama, alfil, caballo, torre, peón) y 2 filas (claras, oscuras). */
+  const COLUMNA = { 6: 0, 5: 1, 3: 2, 2: 3, 4: 4, 1: 5 }, TAM_SPRITE = 1.55, APOYO = 1 - 0.953125;
+  const ALTO_PIEZA = [0, .9, 1.2, 1.25, 1.15, 1.35, 1.4, .8];
+  function registrarHoja(id, imagen) {
+    const base = new T.Texture(imagen);
+    base.colorSpace = T.SRGBColorSpace; base.magFilter = T.NearestFilter; base.minFilter = T.LinearFilter; base.generateMipmaps = false;
+    const trozos = {};
+    for (const tipo of [1, 2, 3, 4, 5, 6]) for (const fila of [0, 1]) {
+      const t = base.clone();
+      t.repeat.set(1 / 6, 1 / 2); t.offset.set(COLUMNA[tipo] / 6, fila === 0 ? 0.5 : 0); t.needsUpdate = true;
+      trozos[tipo + '-' + fila] = t;
+    }
+    hojas[id] = trozos;
+  }
+  function cargarHoja(j) {
+    if (!j || hojas[j.id]) return Promise.resolve();
+    return new Promise(resolver => {
+      const im = new Image();
+      im.onload = () => { registrarHoja(j.id, im); resolver(); };
+      im.onerror = () => resolver();            // sin hoja: esa pieza se dibuja con las básicas
+      im.src = j.piezas;
+    });
+  }
+  /* Las piezas básicas (las tuyas antes de ganarle a nadie) son los modelos 3D "fotografiados" de frente y
+     guardados como una hoja igual a las de los jefes. Así se ven de pie como las demás, aunque la cámara
+     mire el tablero casi desde arriba. */
+  function crearHojaBasica() {
+    const C = 128, W = C * 6, H = C * 2, rt = new T.WebGLRenderTarget(W, H);
+    rt.texture.colorSpace = T.SRGBColorSpace;
+    const esc = new T.Scene();
+    esc.add(new T.HemisphereLight(0xffffff, 0x39415a, 1.05));
+    const luz = new T.DirectionalLight(0xfff1dc, 1.5); luz.position.set(-3, 5, 6); esc.add(luz);
+    const cam = new T.OrthographicCamera(-TAM_SPRITE / 2, TAM_SPRITE / 2, TAM_SPRITE * (1 - APOYO), -TAM_SPRITE * APOYO, 0.1, 30);
+    cam.position.set(0, 0, 10); cam.lookAt(0, 0, 0);
+    const tonos = [new T.MeshToonMaterial({ gradientMap: mats.jugador.gradientMap, color: '#efe3c8' }), new T.MeshToonMaterial({ gradientMap: mats.jugador.gradientMap, color: '#3d4558' })];
+    rt.viewport.set(0, 0, W, H); rt.scissorTest = false;
+    renderer.setRenderTarget(rt); renderer.setClearColor(0x000000, 0); renderer.clear();
+    for (const fila of [0, 1]) for (const tipo of [1, 2, 3, 4, 5, 6]) {
+      const g = new T.Group();
+      geos[tipo].forEach(geo => conContorno(g, geo, tonos[fila]));
+      g.rotation.x = 0.3;                                    // un poco inclinada hacia quien mira, para que se vea la base
+      if (tipo === M.N && fila === 1) g.rotation.y = Math.PI;
+      g.scale.setScalar(1.06);
+      esc.add(g);
+      const x = COLUMNA[tipo] * C, y = fila === 0 ? C : 0;
+      rt.viewport.set(x, y, C, C); rt.scissor.set(x, y, C, C); rt.scissorTest = true;
+      renderer.setRenderTarget(rt);
+      renderer.autoClear = false; renderer.render(esc, cam); renderer.autoClear = true;
+      esc.remove(g);
+    }
+    const crudo = new Uint8Array(W * H * 4);
+    renderer.readRenderTargetPixels(rt, 0, 0, W, H, crudo);
+    renderer.setRenderTarget(null);
+    const lienzo = document.createElement('canvas'); lienzo.width = W; lienzo.height = H;
+    const ctx = lienzo.getContext('2d'), img = ctx.createImageData(W, H);
+    for (let y = 0; y < H; y++) img.data.set(crudo.subarray((H - 1 - y) * W * 4, (H - y) * W * 4), y * W * 4);      // la textura viene de cabeza
+    ctx.putImageData(img, 0, 0);
+    registrarHoja('basico', lienzo);
+    rt.dispose();
+  }
+  /* De quién son las piezas de cada bando en esta partida: las del jefe para él; para ti, las que llevas puestas. */
+  const juegoDe = color => { const id = color === 1 ? jefe.id : (equipo.piezas || 'basico'); return hojas[id] ? id : (hojas.basico ? 'basico' : null); };
 
   function conContorno(g, geo, mat) {
     const m = new T.Mesh(geo, mat); m.castShadow = true; g.add(m);
@@ -338,15 +410,23 @@
 
   function crearPieza(code, sq) {
     const g = new T.Group();
+    g.userData = { code, piedra: false, sq };
     if (code === M.OBST) {
       geos.raiz.forEach(geo => conContorno(g, geo, mats.raiz));
       g.rotation.y = (sq * 1.7) % 6.28;
     } else {
-      const t = M.tipo(code), c = M.color(code);
-      for (const geo of geos[t]) conContorno(g, geo, c === 0 ? mats.jugador : mats.jefe);
-      if (t === M.N) g.rotation.y = c === 0 ? 0.5 : Math.PI + 0.5;      // de perfil, girado un poco hacia el rival
+      const t = M.tipo(code), c = M.color(code), id = juegoDe(c);
+      if (id) {
+        const sp = new T.Sprite(new T.SpriteMaterial({ map: hojas[id][t + '-' + c], alphaTest: 0.5 }));
+        sp.center.set(0.5, APOYO); sp.scale.set(TAM_SPRITE, TAM_SPRITE, 1);
+        g.add(sp); g.add(new T.Mesh(geos.sombra, mats.sombra));
+        g.children[1].position.y = .012;
+        g.userData.sprite = sp;
+      } else {
+        for (const geo of geos[t]) conContorno(g, geo, c === 0 ? mats.jugador : mats.jefe);
+        if (t === M.N) g.rotation.y = c === 0 ? 0.5 : Math.PI + 0.5;      // de perfil, girado un poco hacia el rival
+      }
     }
-    g.userData = { code, piedra: false, sq };
     g.position.set(px(sq), 0, pz(sq));
     scene.add(g);
     return g;
@@ -355,11 +435,12 @@
   function ponerPiedra(g, si) {
     if (g.userData.code === M.OBST || g.userData.piedra === si) return;
     g.userData.piedra = si;
+    if (g.userData.sprite) { g.userData.sprite.material.color.set(si ? '#7b8592' : '#ffffff'); return; }
     const mat = si ? mats.piedra : (M.color(g.userData.code) === 0 ? mats.jugador : mats.jefe);
     g.children.forEach(ch => { if (!ch.userData.contorno) ch.material = mat; });
   }
 
-  /* Deja las piezas 3D exactamente como dice el estado de la partida. */
+  /* Deja las piezas exactamente como dice el estado de la partida. */
   function sincronizar() {
     for (let sq = 0; sq < 64; sq++) {
       const code = st.b[sq];
@@ -392,10 +473,7 @@
     renderer.setClearColor(0x000000, 0);
     renderer.shadowMap.enabled = true;
     scene = new T.Scene();
-    camera = new T.PerspectiveCamera(50, ASPECTO, 0.1, 100);
-    camera.position.set(0, 11.5, 13.2);
-    camera.lookAt(0, 4.15, 0.1);
-    camera.updateMatrixWorld();
+    camera = new T.PerspectiveCamera(36, 1, 0.1, 200);
     rayo = new T.Raycaster();
 
     scene.add(new T.HemisphereLight(0xbcd2ff, 0x1a2238, 0.85));
@@ -417,6 +495,7 @@
     mats.jugador = toon(); mats.jefe = toon(); mats.piedra = toon({ color: '#8d939c' });
     mats.clara = toon(); mats.oscura = toon(); mats.marco = toon(); mats.filete = toon();
     mats.raiz = toon({ color: '#6b4426' }); mats.oro = toon({ color: '#e8b23a' });
+    mats.sombra = new T.MeshBasicMaterial({ color: '#000000', transparent: true, opacity: .32, depthWrite: false });
     mats.contorno = new T.MeshBasicMaterial({ color: '#0a0c14', side: T.BackSide });
     mats.contorno.onBeforeCompile = s => {
       s.vertexShader = s.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n\ttransformed += normalize( normal ) * 0.028;');
@@ -457,36 +536,54 @@
     const canto = new T.Mesh(new T.BoxGeometry(48, .5, .3), toon({ color: '#241824' }));
     canto.position.set(0, -.6, -5.55); scene.add(canto);
 
-    /* marcas sobre el tablero */
+    /* marcas sobre el tablero: se dibujan encima de todo, para que ninguna pieza las tape */
+    const encima = extra => new T.MeshBasicMaterial(Object.assign({ transparent: true, depthTest: false, depthWrite: false }, extra));
     const plano = new T.PlaneGeometry(1, 1); plano.rotateX(-Math.PI / 2);
     marcaSel = new T.Mesh(plano, new T.MeshBasicMaterial({ color: '#ffd166', transparent: true, opacity: .6, depthWrite: false }));
     marcaSel.position.y = .006; marcaSel.visible = false; scene.add(marcaSel);
     const matUlt = new T.MeshBasicMaterial({ color: '#7fe9f5', transparent: true, opacity: .3, depthWrite: false });
     for (let i = 0; i < 2; i++) { const m = new T.Mesh(plano, matUlt); m.position.y = .004; m.visible = false; m.userData.sq = 0; scene.add(m); marcasUlt.push(m); }
-    const punto = new T.CircleGeometry(.2, 8); punto.rotateX(-Math.PI / 2);
-    const aro = new T.RingGeometry(.36, .48, 12); aro.rotateX(-Math.PI / 2);
-    const matMarca = new T.MeshBasicMaterial({ color: '#ffd166', depthWrite: false });
-    const matCap = new T.MeshBasicMaterial({ color: '#ff5a5a', depthWrite: false });
-    for (let i = 0; i < 28; i++) {
-      const p = new T.Mesh(punto, matMarca), a = new T.Mesh(aro, matCap);
-      p.position.y = a.position.y = .012; p.visible = a.visible = false;
-      scene.add(p); scene.add(a);
-      marcas.push({ p, a });
-    }
+    const punto = new T.CircleGeometry(.2, 10); punto.rotateX(-Math.PI / 2);
+    const aro = new T.RingGeometry(.34, .47, 14); aro.rotateX(-Math.PI / 2);
+    const matMarca = encima({ color: '#ffd166', opacity: .95 }), matCap = encima({ color: '#ff5a5a', opacity: .95 }), matObj = encima({ color: '#5cf0ff', opacity: .95 });
+    const nueva = (geo, mat) => { const m = new T.Mesh(geo, mat); m.position.y = .02; m.visible = false; m.renderOrder = 10; scene.add(m); return m; };
+    for (let i = 0; i < 28; i++) marcas.push({ p: nueva(punto, matMarca), a: nueva(aro, matCap) });
+    for (let i = 0; i < 40; i++) marcasObj.push(nueva(aro, matObj));
 
     new ResizeObserver(encuadrar).observe($('escenario'));
     $('escena').addEventListener('pointerdown', alTocar);
   }
 
-  /* La cámara siempre encuadra igual el ancho; si el escenario es más alto que el encuadre base, se ve más mesa abajo. */
+  /* Coloca la cámara para que el tablero ocupe todo el alto disponible: su borde lejano queda bajo el retrato y el
+     cercano deja abajo solo el sitio del aviso de turno. En un celular alto la vista queda casi desde arriba,
+     así se ven bien todas las casillas. */
+  const BORDE = 4.55;
   function encuadrar() {
     const r = $('escenario').getBoundingClientRect();
     if (!r.width || !r.height) return;
     document.documentElement.style.setProperty('--w', r.width + 'px');
-    const alto = Math.round(ANCHO_LOGICO * r.height / r.width), base = Math.round(ANCHO_LOGICO / ASPECTO);
-    renderer.setSize(ANCHO_LOGICO, alto, false);
-    camera.aspect = ASPECTO;
-    camera.setViewOffset(ANCHO_LOGICO, base, 0, 0, ANCHO_LOGICO, alto);
+    const lw = ANCHO_LOGICO, lh = Math.round(lw * r.height / r.width);
+    renderer.setSize(lw, lh, false);
+    const yLejos = 0.80 * lw, altoDeseado = Math.max(0.5 * lw, Math.min(lh - 0.27 * lw, yLejos + 1.02 * lw) - yLejos);
+    camera.clearViewOffset(); camera.aspect = 1; camera.updateProjectionMatrix();
+    const poner = (ang, d) => { camera.position.set(0, d * Math.sin(ang), d * Math.cos(ang)); camera.lookAt(0, 0, 0); camera.updateMatrixWorld(true); };
+    const ndc = (x, y, z) => new T.Vector3(x, y, z).project(camera);
+    const ajustarDistancia = ang => {                       // la distancia a la que el tablero llena el ancho
+      let a = 5, b = 90;
+      for (let i = 0; i < 26; i++) { const d = (a + b) / 2; poner(ang, d); if (ndc(BORDE, 0, BORDE).x > 0.93) a = d; else b = d; }
+    };
+    let a = 0.6, b = 1.42;                                  // de 34 a 81 grados sobre la mesa
+    for (let i = 0; i < 18; i++) {
+      const ang = (a + b) / 2;
+      ajustarDistancia(ang);
+      const alto = (ndc(0, 0, -BORDE).y - ndc(0, 0, BORDE).y) / 2 * lw;
+      if (alto < altoDeseado) a = ang; else b = ang;
+    }
+    ajustarDistancia((a + b) / 2);
+    const lejos = (1 - ndc(0, 0, -BORDE).y) / 2 * lw, cerca = (1 - ndc(0, -.37, BORDE).y) / 2 * lw, corrimiento = lejos - yLejos;
+    camera.setViewOffset(lw, lw, 0, corrimiento, lw, lh);
+    camera.updateMatrixWorld(true);
+    document.documentElement.style.setProperty('--piso', ((cerca - corrimiento) / lw * r.width + r.width * 0.025) + 'px');
     ajustarGarra();
   }
 
@@ -504,7 +601,7 @@
   /* ---------- el botín del Capitán: monedas que van y vienen según quién captura ---------- */
   const VALOR = [0, 1, 3, 3, 5, 9, 0];
   const COLUMNAS = [[0, 0], [.66, .12], [-.62, .2], [.3, .62], [-.35, .68], [.98, .7], [1.3, .1], [-1.0, .75]];
-  const PILA = { x: -3.5, z: 6.0 }, MESA_Y = -.37;
+  const PILA = { x: -3.4, z: 5.5 }, MESA_Y = -.37;
   let monedas = [], adornos = [];
   const hayBotin = () => !!(jefe && jefe.ambiente && jefe.ambiente.botin);
   function moneda(x, y, z) {
@@ -518,23 +615,20 @@
   function prepararBotin() {
     monedas.concat(adornos).forEach(m => scene.remove(m));
     monedas = []; adornos = [];
-    if (!hayBotin()) return;
-    for (const lado of [-1, 1])           // los montones del propio capitán, al fondo de la mesa
-      [[0, 0, 5], [.62, .18, 3], [.2, .6, 4]].forEach(([dx, dz, n]) => { for (let k = 0; k < n; k++) adornos.push(moneda(lado * 5.5 + dx * lado, MESA_Y + .05 + k * .1, -4.4 + dz)); });
   }
   function volar(g, a, b, ms) {
     return anim(ms, k => { const e = suave(k); g.position.lerpVectors(a, b, e); g.position.y += Math.sin(Math.PI * e) * 3; g.rotation.x = k * 9; }).then(() => { g.rotation.x = 0; });
   }
   function pagar(n, id) {                 // el capitán te paga lo que vale la pieza que le comiste
     for (let k = 0; k < n; k++) {
-      const destino = sitio(monedas.length), lado = k % 2 ? 1 : -1, origen = new T.Vector3(lado * 5.5, 0.6, -4.4), g = moneda(origen.x, origen.y, origen.z);
+      const destino = sitio(monedas.length), lado = k % 2 ? 1 : -1, origen = new T.Vector3(lado * 1.5, 0.6, -5.4), g = moneda(origen.x, origen.y, origen.z);
       monedas.push(g); g.visible = false;
       pausa(k * 70).then(() => { if (id !== partida) return; g.visible = true; return volar(g, origen, destino, 460); });
     }
   }
   function cobrar(n, id) {                // y se cobra cuando te come una a ti
     for (let k = 0; k < n && monedas.length; k++) {
-      const g = monedas.pop(), origen = g.position.clone(), destino = new T.Vector3((k % 2 ? 1 : -1) * 5.5, 0.6, -4.4);
+      const g = monedas.pop(), origen = g.position.clone(), destino = new T.Vector3((k % 2 ? 1 : -1) * 1.5, 0.6, -5.4);
       pausa(k * 70).then(() => (id === partida ? volar(g, origen, destino, 460) : null)).then(() => scene.remove(g));
     }
   }
@@ -547,7 +641,7 @@
     clearTimeout(relojBurbuja);
     relojBurbuja = setTimeout(() => { b.hidden = true; }, ms || 2600);
   }
-  function estado(texto, alerta) { const e = $('estado'); e.textContent = texto; e.classList.toggle('alerta', !!alerta); }
+  function estado(texto, alerta) { const e = $('estado'); e.textContent = texto; e.classList.toggle('alerta', !!alerta); pintarPoder(); }
   function temblar() { const e = $('escenario'); e.classList.remove('temblor'); void e.offsetWidth; e.classList.add('temblor'); }
   const recarga = () => jefe.recarga + J.niveles[nivel].extra;
   /* Aviso sin letreros: cuando la trampa está a un turno, el lugar se agita (luces, ojos, lo que se mece). */
@@ -560,40 +654,56 @@
     sel = -1; movsSel = [];
     marcaSel.visible = false;
     marcas.forEach(m => { m.p.visible = m.a.visible = false; });
+    marcasObj.forEach(m => { m.visible = false; });
   }
   function marcarUltima(a, b) {
     [a, b].forEach((sq, i) => { const m = marcasUlt[i]; m.userData.sq = sq; m.visible = !enNiebla(sq); m.position.set(px(sq), .004, pz(sq)); });
   }
   const mismaJugada = (a, b) => !!a && !!b && a.from === b.from && a.to === b.to;
+  /* Con la Bandada, tu primera jugada no captura ni da jaque. */
+  const sirveDePrimera = m => !m.cap && !m.promo && m.flag !== 2 && m.flag !== 3 && (n => !M.atacada(n, M.rey(n, 1), 0))(M.mover(st, m));
+  const jugadasDe = sq => M.legales(st).filter(m => m.from === sq && !mismaJugada(m, vetada) && (!doble || sirveDePrimera(m)));
   function seleccionar(sq) {
     limpiarMarcas();
-    const ms = M.legales(st).filter(m => m.from === sq && !mismaJugada(m, vetada));
+    const ms = jugadasDe(sq);
     if (!ms.length) return;
     sel = sq; movsSel = ms;
     marcaSel.visible = true; marcaSel.position.set(px(sq), .006, pz(sq));
     ms.forEach((m, i) => {
       if (i >= marcas.length) return;
       const o = m.cap && !enNiebla(m.to) ? marcas[i].a : marcas[i].p;        // en la tormenta no se sabe qué hay
-      o.visible = true; o.position.set(px(m.to), .012, pz(m.to));
+      o.visible = true; o.position.set(px(m.to), .02, pz(m.to));
     });
   }
 
-  function casillaEn(ev) {
+  /* Qué casilla tocaste. Como las piezas son altas y tapan la casilla de atrás, primero se mira si tocaste una
+     casilla a la que puedes ir; si no, la pieza que se ve bajo el dedo; y si no, la casilla del tablero. */
+  const SUELO = () => new T.Plane(new T.Vector3(0, 1, 0), 0);
+  function casillaEn(ev, util) {
     const r = $('escena').getBoundingClientRect();
-    const v = new T.Vector2(((ev.clientX - r.left) / r.width) * 2 - 1, -((ev.clientY - r.top) / r.height) * 2 + 1);
-    rayo.setFromCamera(v, camera);
-    const hits = rayo.intersectObjects(piezas.filter(g => g && g.visible), true);
-    if (hits.length) return hits[0].object.parent.userData.sq;
+    const nx = ((ev.clientX - r.left) / r.width) * 2 - 1, ny = -((ev.clientY - r.top) / r.height) * 2 + 1;
+    rayo.setFromCamera(new T.Vector2(nx, ny), camera);
     const p = new T.Vector3();
-    if (!rayo.ray.intersectPlane(new T.Plane(new T.Vector3(0, 1, 0), 0), p)) return -1;
-    const f = Math.floor(p.x + 4), rr = Math.floor(4 - p.z);
-    return f >= 0 && f < 8 && rr >= 0 && rr < 8 ? rr * 8 + f : -1;
+    let plano = -1;
+    if (rayo.ray.intersectPlane(SUELO(), p)) { const f = Math.floor(p.x + 4), rr = Math.floor(4 - p.z); if (f >= 0 && f < 8 && rr >= 0 && rr < 8) plano = rr * 8 + f; }
+    if (plano >= 0 && util(plano)) return plano;
+    const der = new T.Vector3().setFromMatrixColumn(camera.matrixWorld, 0), arr = new T.Vector3().setFromMatrixColumn(camera.matrixWorld, 1);
+    let mejor = -1, prof = Infinity;
+    for (let sq = 0; sq < 64; sq++) {
+      const g = piezas[sq];
+      if (!g || !g.visible || g.userData.code === M.OBST) continue;
+      const b = g.position.clone().project(camera), t = g.position.clone().addScaledVector(arr, ALTO_PIEZA[M.tipo(g.userData.code)]).project(camera);
+      const d = g.position.clone().addScaledVector(der, .4).project(camera);
+      if (Math.abs(nx - b.x) <= Math.abs(d.x - b.x) && ny >= b.y - .01 && ny <= t.y && b.z < prof) { prof = b.z; mejor = sq; }
+    }
+    return mejor >= 0 ? mejor : plano;
   }
 
   function alTocar(ev) {
     if (!$('opciones').hidden) { $('opciones').hidden = true; return; }
     if (bloqueado || terminado || !st || st.turn !== 0) return;
-    const sq = casillaEn(ev);
+    if (apuntando) { tocarObjetivo(casillaEn(ev, sq => objetivos().includes(sq))); return; }
+    const sq = casillaEn(ev, c => sel >= 0 && movsSel.some(m => m.to === c));
     if (sq < 0) { limpiarMarcas(); return; }
     const m = movsSel.find(x => x.to === sq);
     if (sel >= 0 && m) { jugar(m); return; }
@@ -636,9 +746,11 @@
   }
 
   /* =====================================================================
-     LAS TRAMPAS: cada una cambia la partida (op.estado) y lo muestra a su manera
+     LAS TRAMPAS Y LOS PODERES: cada uno cambia la partida (op.estado) y lo muestra a su manera.
+     op.mio = lo estás usando tú; entonces el efecto sale de tu lado de la mesa.
      ===================================================================== */
   const aplicar = op => { st = op.estado; sincronizar(); };
+  const miLado = x => celdaDe(x || 0, 0, 8.4);
 
   async function trampaCapitan(op) {
     const sq = op.sq, cambiar = async () => {
@@ -647,11 +759,11 @@
       aplicar(op);
       await brotar(piezas[sq]);
     };
-    const cfg = ret && jefe.ambiente.tentaculo;
+    const cfg = ret && (jefePorId('capitan').ambiente.tentaculo);
     if (!cfg) { await cambiar(); return; }
-    /* El tentáculo sale de debajo de los del retrato, por el lado más cercano, y baja sobre el peón. */
-    const meta = celdaCasilla(sq, 0.75), lado = meta.x < ret.cols / 2 ? -1 : 1, o = lado < 0 ? cfg.izq : cfg.der, ini = celdaRetrato(o[0], o[1]);
-    const pal = {};
+    /* El tentáculo sale de debajo de los del retrato (o de tu lado), por donde quede más cerca, y baja sobre el peón. */
+    const meta = celdaCasilla(sq, 0.75), lado = meta.x < ret.cols / 2 ? -1 : 1, o = lado < 0 ? cfg.izq : cfg.der;
+    const ini = op.mio ? miLado(lado * 4.2) : celdaRetrato(o[0], o[1]), pal = {};
     for (const k of ['cuerpo', 'sombra', 'luz', 'contorno', 'ventosa', 'ventosaCentro']) pal[k] = rgb(cfg[k]);
     const dat = { a: ini, b: meta, c: { x: meta.x + lado * 13, y: Math.min(ini.y, meta.y) - 26 }, pal, k: 0 };
     const quitar = agregarCapa(capaTentaculo(dat));
@@ -664,11 +776,9 @@
   }
 
   async function trampaArena(op) {
+    if (ret) { const c = celdaDe(op.mio ? 0 : (op.zona === 'izq' ? -2 : 2), .6, 0); rafaga(c.x - 30, c.y, op.mio ? 110 : 70, ARENA, { vx: 2.6, vmin: .2, vmax: 1.2, radio: op.mio ? 26 : 16, vida: 9 }); }
+    if (op.mio) { ciegoJefe = 2; await pausa(700); return; }      // tu versión: el rival juega a ciegas dos turnos
     niebla = { zona: op.zona, turnos: op.turnos };
-    if (ret) {
-      const c = celdaDe(op.zona === 'izq' ? -2 : 2, .6, 0);
-      rafaga(c.x - 30, c.y, 70, ARENA, { vx: 2.6, vmin: .2, vmax: 1.2, radio: 16, vida: 9 });
-    }
     await pausa(280);
     ponerNiebla();
     sincronizar();
@@ -684,7 +794,7 @@
     g.scale.set(1, 1, 1);
   }
 
-  /* Bandada: n aves que van de un punto a otro girando alrededor. pos(k) dice dónde está el centro. */
+  /* Bandada: n aves girando alrededor de un punto que se va moviendo. */
   function bandada(n, color, ojo) {
     const b = { n, x: 0, y: 0, radio: 8, giro: 0, quitar: null };
     b.quitar = agregarCapa((pix, t) => {
@@ -698,7 +808,7 @@
 
   async function trampaConde(op) {
     if (!ret) { aplicar(op); return; }
-    const ini = celdaRetrato(.5, .42), fin = celdaCasilla(op.sq, .9), b = bandada(6, [26, 10, 22], [255, 70, 80]);
+    const ini = op.mio ? miLado() : celdaRetrato(.5, .42), fin = celdaCasilla(op.sq, .9), b = bandada(6, [26, 10, 22], [255, 70, 80]);
     await anim(700, k => { const e = suave(k); b.x = ini.x + (fin.x - ini.x) * e; b.y = ini.y + (fin.y - ini.y) * e - Math.sin(Math.PI * e) * 12; b.radio = 9 - 5 * e; });
     await anim(420, k => { b.radio = 4 - 2 * Math.sin(Math.PI * k); });
     aplicar(op);
@@ -746,8 +856,8 @@
       for (let i = 0; i < 3; i++) { rafaga(c.x, c.y, 12, [[160, 250, 255], [63, 224, 232], [30, 110, 130]], { vy: -1.1, vmin: .1, vmax: .5, radio: 2, vida: 12 }); await pausa(150); }
     }
     aplicar(op);
-    const i = caidas.indexOf(op.pieza);
-    if (i >= 0) caidas.splice(i, 1);
+    const lista = op.mio ? caidasMias : caidas, i = lista.indexOf(op.pieza);
+    if (i >= 0) lista.splice(i, 1);
     await brotar(piezas[op.sq], 340);
   }
 
@@ -758,8 +868,8 @@
     if (ret) {
       const c = celdaDe(0, .5, 0), R = 17, AMB = [255, 196, 84], OSC = [150, 100, 40];
       quitar = agregarCapa(pix => {
-        for (let i = 0; i < 12; i++) { const a = i / 12 * Math.PI * 2; pix(c.x + Math.cos(a) * R, c.y + Math.sin(a) * R * .62, i % 3 ? OSC : AMB); }
-        const mano = (ang, largo, col) => { for (let d = 0; d < largo; d++) pix(c.x + Math.cos(ang) * d, c.y + Math.sin(ang) * d * .62, col); };
+        for (let i = 0; i < 12; i++) { const a = i / 12 * Math.PI * 2; pix(c.x + Math.cos(a) * R, c.y + Math.sin(a) * R * .8, i % 3 ? OSC : AMB); }
+        const mano = (ang, largo, col) => { for (let d = 0; d < largo; d++) pix(c.x + Math.cos(ang) * d, c.y + Math.sin(ang) * d * .8, col); };
         mano(-Math.PI / 2 - reloj.k * Math.PI * 4, R - 3, AMB);               // la manecilla gira al revés
         mano(-Math.PI / 2 - reloj.k * Math.PI / 3, R - 8, OSC);
       });
@@ -786,7 +896,7 @@
   async function trampaSirena(op) {
     let quitar = null;
     if (ret) {
-      const o = celdaRetrato(.47, .52), d = celdaCasilla(op.de, .6), dist = Math.hypot(d.x - o.x, d.y - o.y), ang = Math.atan2(d.y - o.y, d.x - o.x);
+      const o = op.mio ? miLado() : celdaRetrato(.47, .52), d = celdaCasilla(op.de, .6), dist = Math.hypot(d.x - o.x, d.y - o.y), ang = Math.atan2(d.y - o.y, d.x - o.x);
       quitar = agregarCapa((pix, t) => {
         for (let i = 0; i < 4; i++) {
           const r = ((t * 26 + i * dist / 4) % dist), col = r > dist * .7 ? [40, 120, 140] : r > dist * .35 ? [63, 216, 224] : [170, 250, 255];
@@ -807,16 +917,83 @@
     bosque: trampaBosque, inframundo: trampaInframundo, relojero: trampaRelojero, bruja: trampaBruja, sirena: trampaSirena };
 
   /* =====================================================================
+     TU PODER ROBADO: un botón bajo el tablero. Se carga con tus turnos; al usarlo eliges el objetivo.
+     ===================================================================== */
+  const miRecarga = () => jefePorId(miPoder).recarga + 2 - (J.premio(logro(miPoder)).rapido ? 1 : 0);
+  const poderListo = () => !!miPoder && miCarga >= miRecarga() && !bloqueado && !terminado && !!st && st.turn === 0 && !doble;
+  function pintarPoder() {
+    const b = $('btnPoder');
+    if (!miPoder || !jefe) { b.hidden = true; return; }
+    b.hidden = false;
+    const listo = poderListo(), total = miRecarga();
+    $('poderNombre').textContent = apuntando ? 'Cancelar' : J.poderes[miPoder].nombre;
+    const c = $('poderCarga'); c.innerHTML = '';
+    for (let i = 0; i < total; i++) { const e = document.createElement('i'); if (i < miCarga) e.className = 'llena'; c.appendChild(e); }
+    b.classList.toggle('listo', listo && !apuntando); b.classList.toggle('apuntando', !!apuntando);
+    b.disabled = !listo && !apuntando;
+  }
+  const objetivos = () => (apuntando ? [...new Set(apuntando.ops.filter(o => apuntando.tocadas.every((s, i) => o.toca[i] === s)).map(o => o.toca[apuntando.tocadas.length]))] : []);
+  function marcarObjetivos() {
+    marcasObj.forEach(m => { m.visible = false; });
+    objetivos().forEach((sq, i) => { if (i < marcasObj.length) { marcasObj[i].visible = true; marcasObj[i].position.set(px(sq), .02, pz(sq)); } });
+  }
+  function cancelarPoder() { apuntando = null; limpiarMarcas(); estado('Te toca mover'); }
+  function tocarObjetivo(sq) {
+    if (!objetivos().includes(sq)) { cancelarPoder(); return; }
+    apuntando.tocadas.push(sq);
+    const hecha = apuntando.ops.find(o => o.toca.length === apuntando.tocadas.length && o.toca.every((s, i) => s === apuntando.tocadas[i]));
+    if (hecha) { ejecutarPoder(hecha); return; }
+    marcaSel.visible = true; marcaSel.position.set(px(sq), .006, pz(sq));
+    marcarObjetivos();
+  }
+  async function ejecutarPoder(op) {
+    const id = partida;
+    apuntando = null; limpiarMarcas(); bloqueado = true; miCarga = 0;
+    estado('¡Tu poder!', true);
+    await TRAMPAS[op.tipo](op);
+    if (id !== partida) return;
+    if (revisarFin()) return;
+    bloqueado = false;
+    estado('Te toca mover');
+  }
+  function usarPoder() {
+    if (apuntando) { cancelarPoder(); return; }
+    if (!poderListo()) return;
+    const meta = J.poderes[miPoder];
+    limpiarMarcas();
+    if (miPoder === 'cuervo') {
+      if (!M.legales(st).some(sirveDePrimera)) { estado('Ahora no hay jugada extra posible', true); return; }
+      miCarga = 0; doble = true;
+      if (ret) { const c = celdaDe(0, 1, 0), b = bandada(4, [14, 12, 26], [255, 190, 60]); b.x = c.x; b.y = c.y; b.radio = 14; anim(1100, k => { b.radio = 14 - 8 * k; b.y = c.y - k * 20; }).then(() => b.quitar()); }
+      estado('Mueve dos veces: la primera, sin capturar', true);
+    } else if (miPoder === 'arena') {
+      ejecutarPoder({ tipo: 'arena', mio: true });
+    } else if (miPoder === 'relojero') {
+      if (!antesJefe || M.legales(antesJefe.st).length < 2) { estado('Ahora no hay nada que deshacer', true); return; }
+      rebobinarJefe();
+    } else {
+      const ops = J.misOpciones(miPoder, st, { caidasMias });
+      if (!ops.length) { estado(miPoder === 'inframundo' ? 'Aún no te han comido ninguna pieza' : 'Ahora no se puede usar', true); return; }
+      apuntando = { ops, tocadas: [] };
+      marcarObjetivos();
+      estado(meta.pide, true);
+    }
+  }
+  /* Tu Rebobinar: se deshace la última jugada del jefe y tiene que elegir otra. */
+  async function rebobinarJefe() {
+    const id = partida, a = antesJefe;
+    bloqueado = true; miCarga = 0; antesJefe = null;
+    estado('¡Tu poder!', true);
+    await trampaRelojero({ vetada: a.m, estado: a.st, mio: true });
+    if (id !== partida) return;
+    if (a.m.cap) { caidasMias.pop(); if (hayBotin()) pagar(VALOR[M.tipo(a.m.cap)], id); }
+    await turnoJefe(id, a.m);
+  }
+
+  /* =====================================================================
      DESARROLLO DE LA PARTIDA
      ===================================================================== */
   function soloReyes() { for (let i = 0; i < 64; i++) if (st.b[i] && st.b[i] !== M.OBST && M.tipo(st.b[i]) !== M.K) return false; return true; }
-
-  /* Pasa un turno tuyo: bajan los contadores de piedra y se secan las raíces que llegan a cero. */
-  function descontar(s) {
-    const stone = s.stone.map(v => (v > 0 ? v - 1 : 0)), b = s.b.slice();
-    for (let i = 0; i < 64; i++) if (b[i] === M.OBST && !stone[i]) b[i] = 0;
-    return { b, turn: s.turn, castle: s.castle, ep: s.ep, stone };
-  }
 
   /* Devuelve true si la partida terminó. Se llama cuando le toca a st.turn. */
   function revisarFin() {
@@ -829,9 +1006,26 @@
     return false;
   }
 
+  /* Al ganar: qué te llevas según el nivel. Muy fácil no da nada. */
+  function repartirPremio() {
+    const antesL = logro(jefe.id), ya = J.premio(antesL), ahora = J.premio(nivel), nuevos = [];
+    if (nivel > antesL) { progreso[jefe.id] = nivel; guardar('reyes.progreso', progreso); }
+    const poder = J.poderes[jefe.id];
+    if (ahora.piezas && !ya.piezas) nuevos.push('sus piezas');
+    if (ahora.poder && !ya.poder && poder) nuevos.push('su poder, ' + poder.nombre);
+    if (ahora.rapido && !ya.rapido && poder) nuevos.push('y ese poder ahora carga más rápido');
+    if (nuevos.length) return 'Te quedas con ' + nuevos.join(', ').replace(', y ese', ' y ese') + '. Puedes llevarlo en tu próxima partida.';
+    const mejor = J.premio(Math.max(antesL, nivel));
+    if (!mejor.piezas) return 'En Muy fácil no hay recompensa. Gánale en Fácil para quedarte con sus piezas.';
+    if (!mejor.poder) return 'Gánale en Normal para robarle su poder.';
+    if (!mejor.rapido) return 'Gánale en Difícil para que su poder cargue más rápido.';
+    return '';
+  }
+
   function terminar(resultado, detalle) {
-    terminado = true; bloqueado = true; limpiarMarcas(); agitacion = 0; $('fondo').classList.remove('lista'); $('opciones').hidden = true;
+    terminado = true; bloqueado = true; apuntando = null; doble = false; limpiarMarcas(); agitacion = 0; $('fondo').classList.remove('lista'); $('opciones').hidden = true;
     const t = $('finTitulo'), x = $('finTexto');
+    $('finPremio').textContent = resultado === 'gana' ? repartirPremio() : '';
     if (resultado === 'gana') { t.textContent = '¡Jaque mate! Ganaste'; x.textContent = jefe.nombre + ': «' + jefe.frases.pierde + '»'; }
     else if (resultado === 'pierde') { t.textContent = 'Jaque mate. Perdiste'; x.textContent = jefe.nombre + ': «' + jefe.frases.gana + '»'; }
     else if (resultado === 'rendido') { t.textContent = 'Te rendiste'; x.textContent = jefe.nombre + ': «' + jefe.frases.gana + '»'; }
@@ -847,7 +1041,16 @@
     await animarJugada(m);
     if (id !== partida) return;
     if (m.cap) { caidas.push(M.tipo(m.cap)); enojar(1500); if (hayBotin()) pagar(VALOR[M.tipo(m.cap)], id); }
-    st = descontar(M.mover(st, m));
+    if (doble) {                           // la Bandada: esta era la jugada extra; sigues tú
+      doble = false;
+      st = M.mover(st, m); st.turn = 0; st.ep = -1;
+      sincronizar();
+      if (revisarFin()) return;
+      bloqueado = false;
+      estado('Ahora tu jugada normal');
+      return;
+    }
+    st = J.pasarTurno(M.mover(st, m), 0);
     antes = { st: previo, m };
     if (niebla && --niebla.turnos <= 0) quitarNiebla();
     sincronizar();
@@ -855,50 +1058,61 @@
     await turnoJefe(id);
   }
 
-  async function turnoJefe(id) {
+  /* rehacer = la jugada que le acabas de deshacer: no la repite y no hace trampa en este intento. */
+  async function turnoJefe(id, rehacer) {
     estado('Piensa tu rival…');
     await pausa(380);
     if (id !== partida) return;
-    carga = Math.min(carga + 1, recarga());
-    actualizarAviso();
-    if (carga >= recarga()) {
-      const op = J.decidir(jefe, st, espera, { caidas, antes, niebla });
-      if (op) {
-        decir(jefe.fraseTrampa(op), 3200);
-        estado('¡Trampa!', true);
-        temblar(); enojar(1800);
-        await pausa(500);
-        await TRAMPAS[op.tipo](op);
-        if (id !== partida) return;
-        carga = 0; espera = 0; actualizarAviso();
-        await pausa(300);
-        if (op.devuelveTurno) {            // el Relojero: vuelves a mover, pero no esa misma jugada
-          if (antes && antes.m.cap) { caidas.pop(); if (hayBotin()) cobrar(VALOR[M.tipo(antes.m.cap)], id); }
-          vetada = op.vetada; antes = null;
-          estado('Elige otra jugada', true);
-          bloqueado = false;
-          return;
-        }
-      } else espera++;
+    if (!rehacer) {
+      carga = Math.min(carga + 1, recarga());
+      actualizarAviso();
+      if (carga >= recarga()) {
+        const op = J.decidir(jefe, st, espera, { caidas, antes, niebla });
+        if (op) {
+          decir(jefe.fraseTrampa(op), 3200);
+          estado('¡Trampa!', true);
+          temblar(); enojar(1800);
+          await pausa(500);
+          await TRAMPAS[op.tipo](op);
+          if (id !== partida) return;
+          carga = 0; espera = 0; actualizarAviso();
+          await pausa(300);
+          if (op.devuelveTurno) {            // el Relojero: vuelves a mover, pero no esa misma jugada
+            if (antes && antes.m.cap) { caidas.pop(); if (hayBotin()) cobrar(VALOR[M.tipo(antes.m.cap)], id); }
+            vetada = op.vetada; antes = null;
+            bloqueado = false;
+            estado('Elige otra jugada', true);
+            return;
+          }
+        } else espera++;
+      }
     }
-    const mov = J.jugada(st, nivel);
+    const aCiegas = ciegoJefe > 0 && !rehacer;
+    if (aCiegas) ciegoJefe--;
+    const mov = J.jugada(st, aCiegas ? 0 : nivel, rehacer);
     if (!mov) { revisarFin(); return; }
+    const previo = st;
     await animarJugada(mov);
     if (id !== partida) return;
-    if (mov.cap && hayBotin()) cobrar(VALOR[M.tipo(mov.cap)], id);
-    st = M.mover(st, mov);
+    if (mov.cap) { caidasMias.push(M.tipo(mov.cap)); if (hayBotin()) cobrar(VALOR[M.tipo(mov.cap)], id); }
+    st = J.pasarTurno(M.mover(st, mov), 1);
+    antesJefe = { st: previo, m: mov };
     sincronizar();
     if (revisarFin()) return;
+    if (miPoder) miCarga = Math.min(miCarga + 1, miRecarga());
+    bloqueado = false;
     if (M.enJaque(st)) { estado('¡Jaque! Te toca mover', true); decir(jefe.frases.jaque, 1800); enojar(900); }
     else estado('Te toca mover');
-    bloqueado = false;
   }
 
-  function empezar(j) {
-    partida++;
+  async function empezar(j) {
+    const id = ++partida;
     quitarNiebla();
     jefe = j; st = M.nuevo(); carga = 0; espera = 0; terminado = false; caidas = []; antes = null; vetada = null; agitacion = 0; enojoHasta = 0;
-    anims.length = 0; capas.length = 0;
+    miPoder = equipo.poder && tengoPoder(equipo.poder) ? equipo.poder : null;
+    miCarga = 0; apuntando = null; doble = false; ciegoJefe = 0; antesJefe = null; caidasMias = [];
+    if (equipo.piezas && !tengoPiezas(equipo.piezas)) equipo.piezas = null;
+    anims.length = 0; capas.length = 0; bloqueado = true;
     for (let i = 0; i < 64; i++) if (piezas[i]) { scene.remove(piezas[i]); piezas[i] = null; }
     marcasUlt.forEach(m => { m.visible = false; });
     limpiarMarcas();
@@ -906,24 +1120,74 @@
     $('fondo').classList.remove('lista');
     aplicarTema(j);
     encuadrar();
-    sincronizar();
     prepararBotin();
     if (!ret || ret.de !== j.id) cargarRetrato(j);
     const c = $('cartel');
     c.hidden = true; c.textContent = j.nombre; void c.offsetWidth; c.hidden = false;
     setTimeout(() => { c.hidden = true; }, 1950);
-    estado('Te toca mover');
-    const id = partida;
+    estado('');
+    await Promise.all([cargarHoja(j), cargarHoja(equipo.piezas && jefePorId(equipo.piezas))]);      // las piezas de ambos bandos
+    if (id !== partida) return;
+    sincronizar();
     setTimeout(() => { if (id === partida && !terminado) decir(j.frases.entra, 2600); }, 1700);
     bloqueado = false;
+    estado('Te toca mover');
   }
 
   /* ---------- pantallas aparte: elegir rival y ficha del rival ---------- */
+  function pintarCartas() {
+    const cont = $('cartas');
+    cont.innerHTML = '';
+    J.lista.forEach(j => {
+      const b = document.createElement('button');
+      b.type = 'button'; b.className = 'carta'; b.disabled = !!j.pendiente;
+      const foto = document.createElement('div'); foto.className = 'foto';
+      foto.style.backgroundImage = 'url("' + j.retrato + '")';
+      b.appendChild(foto);
+      const lineas = [['n', j.nombre], ['t', j.pendiente ? 'Próximamente' : j.titulo]];
+      if (logro(j.id) >= 0) lineas.push(['logro', 'Vencido en ' + J.niveles[logro(j.id)].nombre]);
+      lineas.forEach(([cl, tx]) => { const d = document.createElement('div'); d.className = cl; d.textContent = tx; b.appendChild(d); });
+      if (!j.pendiente) b.addEventListener('click', () => mostrarFicha(j));
+      cont.appendChild(b);
+    });
+  }
   function mostrarMenu() {
     partida++; bloqueado = true;
+    pintarCartas();
     $('fin').hidden = true; $('juego').hidden = true; $('ficha').hidden = true; $('opciones').hidden = true; $('menu').hidden = false;
   }
-  function pintarNiveles() { [...$('niveles').children].forEach((b, i) => b.classList.toggle('elegido', i === nivel)); }
+  function pintarNiveles() {
+    [...$('niveles').children].forEach((b, i) => b.classList.toggle('elegido', i === nivel));
+    if (!elegido) return;
+    const p = J.premio(nivel), poder = J.poderes[elegido.id];
+    $('fichaPremio').textContent = !p.piezas ? 'En este nivel no hay recompensa: es para practicar.'
+      : 'Si le ganas en este nivel: sus piezas' + (p.poder && poder ? ' y su poder (' + poder.nombre + ')' + (p.rapido ? ', con carga rápida' : '') : '') + '.';
+  }
+  /* Lo que llevas a la partida: unas piezas y un poder de los que ya ganaste. */
+  function pintarEquipo() {
+    const ficha = (cont, texto, elegida, alTocarla, hoja) => {
+      const b = document.createElement('button');
+      b.type = 'button'; if (elegida) b.className = 'elegido';
+      if (hoja) { const m = document.createElement('span'); m.className = 'mini'; m.style.backgroundImage = 'url("' + hoja + '")'; b.appendChild(m); }
+      b.appendChild(document.createTextNode(texto));
+      b.addEventListener('click', alTocarla);
+      cont.appendChild(b);
+    };
+    const nota = (cont, texto) => { const s = document.createElement('span'); s.className = 'vacio'; s.textContent = texto; cont.appendChild(s); };
+    const poner = cambio => { Object.assign(equipo, cambio); guardar('reyes.equipo', equipo); pintarEquipo(); };
+    if (equipo.piezas && !tengoPiezas(equipo.piezas)) equipo.piezas = null;
+    if (equipo.poder && !tengoPoder(equipo.poder)) equipo.poder = null;
+    const cp = $('misPiezas'), co = $('misPoderes');
+    cp.innerHTML = ''; co.innerHTML = '';
+    const conPiezas = J.lista.filter(j => tengoPiezas(j.id)), conPoder = J.lista.filter(j => tengoPoder(j.id));
+    ficha(cp, 'Básicas', !equipo.piezas, () => poner({ piezas: null }));
+    conPiezas.forEach(j => ficha(cp, j.nombre, equipo.piezas === j.id, () => poner({ piezas: j.id }), j.piezas));
+    if (!conPiezas.length) nota(cp, 'Gánale a un jefe en Fácil para quedarte con sus piezas.');
+    ficha(co, 'Ninguno', !equipo.poder, () => poner({ poder: null }));
+    conPoder.forEach(j => ficha(co, J.poderes[j.id].nombre, equipo.poder === j.id, () => poner({ poder: j.id })));
+    if (!conPoder.length) nota(co, 'Gánale a un jefe en Normal para robarle su poder.');
+    $('poderTexto').textContent = equipo.poder ? J.poderes[equipo.poder].texto : '';
+  }
   function mostrarFicha(j) {
     elegido = j;
     const raiz = document.documentElement.style;
@@ -932,25 +1196,13 @@
     $('fichaNombre').textContent = j.nombre;
     $('fichaTitulo').textContent = j.titulo;
     $('fichaTrampa').textContent = j.trampa;
-    pintarNiveles();
+    pintarNiveles(); pintarEquipo();
     $('menu').hidden = true; $('ficha').hidden = false;
   }
 
   const TUERCA = ['...###...', '.#.###.#.', '..#####..', '####.####', '###...###', '####.####', '..#####..', '.#.###.#.', '...###...'];
   function crearMenu() {
-    const cont = $('cartas');
-    J.lista.forEach(j => {
-      const b = document.createElement('button');
-      b.type = 'button'; b.className = 'carta'; b.disabled = !!j.pendiente;
-      const foto = document.createElement('div'); foto.className = 'foto';
-      foto.style.backgroundImage = 'url("' + j.retrato + '")';
-      b.appendChild(foto);
-      [['n', j.nombre], ['t', j.pendiente ? 'Próximamente' : j.titulo]].forEach(([cl, tx]) => {
-        const d = document.createElement('div'); d.className = cl; d.textContent = tx; b.appendChild(d);
-      });
-      if (!j.pendiente) b.addEventListener('click', () => mostrarFicha(j));
-      cont.appendChild(b);
-    });
+    pintarCartas();
     const guardado = parseInt(localStorage.getItem('reyes.nivel'), 10);
     if (guardado >= 0 && guardado < J.niveles.length) nivel = guardado;
     J.niveles.forEach((n, i) => {
@@ -966,6 +1218,7 @@
     $('btnTuerca').addEventListener('click', () => { $('opciones').hidden = !$('opciones').hidden; });
     $('btnSeguir').addEventListener('click', () => { $('opciones').hidden = true; });
     $('btnRendirse').addEventListener('click', () => { if (!terminado) { partida++; terminar('rendido'); } });
+    $('btnPoder').addEventListener('click', usarPoder);
     $('btnJugar').addEventListener('click', () => empezar(elegido));
     $('btnVolver').addEventListener('click', mostrarMenu);
     $('btnMenu').addEventListener('click', mostrarMenu);
@@ -992,6 +1245,7 @@
     T = mod;
     crearGeometrias();
     crearEscena();
+    crearHojaBasica();
     crearMenu();
     $('cargando').hidden = true;
     $('menu').hidden = false;
@@ -999,7 +1253,11 @@
     /* solo para pruebas */
     window.__reyes = { estado: () => st, jefe: () => jefe, empezar, jugar, legales: () => M.legales(st), bloqueado: () => bloqueado, carga: () => carga,
       cargar: n => { carga = n; actualizarAviso(); }, lento: f => { lento = f; }, nivel: n => { if (n !== undefined) nivel = n; return nivel; }, recarga,
-      esperar: n => { espera = n; }, niebla: () => niebla, capas: () => capas.length, monedas: () => monedas.length };
+      esperar: n => { espera = n; }, niebla: () => niebla, capas: () => capas.length, monedas: () => monedas.length,
+      dar: (id, n) => { progreso[id] = n; guardar('reyes.progreso', progreso); }, equipar: (pz2, pd) => { equipo = { piezas: pz2, poder: pd }; guardar('reyes.equipo', equipo); },
+      miCarga: n => { if (n !== undefined) { miCarga = n; pintarPoder(); } return miCarga; }, usarPoder, objetivos, tocar: tocarObjetivo, apuntando: () => !!apuntando,
+      doble: () => doble, ciego: () => ciegoJefe, progreso: () => progreso, terminar,
+      sel: () => sel, casilla: (x, y) => casillaEn({ clientX: x, clientY: y }, () => false) };
   }).catch(err => {
     console.error(err);
     $('cargando').textContent = 'No pude cargar el motor 3D. Hace falta conexión a internet. Revisa tu conexión y recarga la página.';

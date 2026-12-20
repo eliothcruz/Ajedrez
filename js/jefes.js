@@ -439,17 +439,116 @@
     { nombre: 'Complicadísimo', prof: 4, ruido: 0, azar: 0, extra: 0 }
   ];
 
-  /* La jugada normal del jefe según el nivel. */
-  function jugada(st, nivel) {
-    const n = niveles[nivel];
+  /* La jugada normal del jefe según el nivel. vetada = una jugada que no puede repetir (se la deshicieron). */
+  function jugada(st, nivel, vetada) {
+    const n = niveles[nivel], igual = m => !!vetada && m.from === vetada.from && m.to === vetada.to;
     if (n.azar && Math.random() < n.azar) {
-      const ms = M.legales(st);
+      const ms = M.legales(st).filter(m => !igual(m));
       if (ms.length) return ms[Math.floor(Math.random() * ms.length)];
     }
-    return M.buscar(st, n.prof, n.ruido).move;
+    const mejor = M.buscar(st, n.prof, n.ruido).move;
+    if (!mejor || !igual(mejor)) return mejor;
+    let otra = null, puntos = -Infinity;                       // la mejor de las que sí puede jugar
+    for (const m of M.legales(st)) {
+      if (igual(m)) continue;
+      const v = -M.buscar(M.mover(st, m), Math.max(1, n.prof - 1), 0).score + Math.random() * n.ruido;
+      if (v > puntos) { puntos = v; otra = m; }
+    }
+    return otra;
   }
 
-  const Jefes = { lista, decidir, niveles, jugada, NOMBRE_PIEZA };
+  /* Pasa el turno de quien acaba de mover: a sus piezas de piedra les queda un turno menos, y cuando mueves tú
+     también se van secando las raíces. */
+  function pasarTurno(s, movio) {
+    const stone = s.stone.slice(), b = s.b.slice();
+    for (let i = 0; i < 64; i++) {
+      if (!stone[i]) continue;
+      if (b[i] === M.OBST) { if (movio === 0 && --stone[i] === 0) b[i] = 0; }
+      else if (M.color(b[i]) === movio) stone[i]--;
+    }
+    return { b, turn: s.turn, castle: s.castle, ep: s.ep, stone };
+  }
+
+  /* ---------- Los poderes que le robas a cada jefe ----------
+     Son la misma trampa vista desde tu lado. Cada opción dice qué casillas hay que tocar ("toca") y cómo queda
+     la partida. Igual que las de ellos, ninguna da jaque por sí sola ni toca al rey. Tras usarla sigues moviendo tú. */
+  const reyNegroASalvo = n => !M.atacada(n, M.rey(n, 1), 0);
+  const poderes = {
+    capitan: { nombre: 'Tentáculo', texto: 'Cambia uno de tus peones por un alfil.', pide: 'Toca un peón tuyo' },
+    arena: { nombre: 'Tormenta', texto: 'Tu rival juega a ciegas durante dos turnos.', directo: true },
+    piedra: { nombre: 'Mirada de piedra', texto: 'Una pieza suya queda de piedra 3 turnos.', pide: 'Toca una pieza suya' },
+    conde: { nombre: 'Mordisco', texto: 'Un peón suyo pasa a tu bando.', pide: 'Toca un peón suyo' },
+    cuervo: { nombre: 'Bandada', texto: 'Mueves dos veces; la primera, sin capturar ni dar jaque.', directo: true },
+    bosque: { nombre: 'Raíces', texto: 'Cierra el paso en una casilla vacía durante 4 turnos.', pide: 'Toca una casilla vacía del centro' },
+    inframundo: { nombre: 'Resurrección', texto: 'Revive tu mejor pieza capturada.', pide: 'Toca dónde revive' },
+    relojero: { nombre: 'Rebobinar', texto: 'Deshace su última jugada: tiene que elegir otra.', directo: true },
+    bruja: { nombre: 'Trueque', texto: 'Intercambia de lugar dos piezas suyas.', pide: 'Toca dos piezas suyas' },
+    sirena: { nombre: 'Canto', texto: 'Jala una pieza suya una casilla hacia ti.', pide: 'Toca una pieza suya' }
+  };
+
+  function misOpciones(id, st, ctx) {
+    ctx = ctx || {};
+    const out = [], b = st.b;
+    const agrega = (n, toca, extra) => { if (reyNegroASalvo(n)) out.push(Object.assign({ tipo: id, mio: true, toca, estado: n }, extra)); };
+    const suyas = sq => b[sq] && b[sq] !== M.OBST && M.color(b[sq]) === 1 && M.tipo(b[sq]) !== M.K && !st.stone[sq];
+    if (id === 'capitan') {
+      for (let sq = 0; sq < 64; sq++) if (b[sq] === M.P && !st.stone[sq]) { const n = M.clonar(st); n.b[sq] = M.B; agrega(n, [sq], { sq }); }
+    } else if (id === 'piedra') {
+      for (let sq = 0; sq < 64; sq++) if (suyas(sq)) { const n = M.clonar(st); n.stone[sq] = 3; agrega(n, [sq], { sq, pieza: M.tipo(b[sq]) }); }
+    } else if (id === 'conde') {
+      for (let sq = 8; sq < 56; sq++) if (b[sq] === (8 | M.P) && !st.stone[sq]) { const n = M.clonar(st); n.b[sq] = M.P; n.ep = -1; agrega(n, [sq], { sq }); }
+    } else if (id === 'bosque') {
+      for (let sq = 16; sq < 48; sq++) {
+        if (b[sq]) continue;
+        const cas = [sq];
+        if ((sq & 7) > 0 && !b[sq - 1]) cas.push(sq - 1);
+        if ((sq & 7) < 7 && !b[sq + 1]) cas.push(sq + 1);
+        const n = M.clonar(st);
+        for (const c of cas) { n.b[c] = M.OBST; n.stone[c] = 4; }
+        if (n.ep >= 0 && n.b[n.ep]) n.ep = -1;
+        agrega(n, [sq], { casillas: cas });
+      }
+    } else if (id === 'inframundo') {
+      const caidas = ctx.caidasMias || [];
+      if (caidas.length) {
+        const pieza = caidas.reduce((a, t) => (M.VAL[t] > M.VAL[a] ? t : a), caidas[0]), fila = pieza === M.P ? 8 : 0;
+        for (let sq = fila; sq < fila + 8; sq++) if (!b[sq]) { const n = M.clonar(st); n.b[sq] = pieza; agrega(n, [sq], { sq, pieza }); }
+      }
+    } else if (id === 'bruja') {
+      const lista2 = [];
+      for (let sq = 0; sq < 64; sq++) if (suyas(sq)) lista2.push(sq);
+      const filaMala = (p, sq) => p === (8 | M.P) && ((sq >> 3) === 0 || (sq >> 3) === 7);
+      for (let i = 0; i < lista2.length; i++)
+        for (let j = i + 1; j < lista2.length; j++) {
+          const x = lista2[i], y = lista2[j], px = b[x], py = b[y];
+          if (px === py || filaMala(px, y) || filaMala(py, x)) continue;
+          const n = M.clonar(st);
+          n.b[x] = py; n.b[y] = px; n.ep = -1;
+          if (x === 56 || y === 56) n.castle &= ~8;
+          if (x === 63 || y === 63) n.castle &= ~4;
+          agrega(n, [x, y], { a: x, b: y });
+          agrega(n, [y, x], { a: x, b: y });
+        }
+    } else if (id === 'sirena') {
+      for (let sq = 8; sq < 64; sq++) {
+        if (!suyas(sq) || b[sq - 8]) continue;
+        if (b[sq] === (8 | M.P) && (sq >> 3) === 1) continue;
+        const n = M.clonar(st);
+        n.b[sq - 8] = b[sq]; n.b[sq] = 0; n.ep = -1;
+        if (sq === 56) n.castle &= ~8;
+        if (sq === 63) n.castle &= ~4;
+        agrega(n, [sq], { de: sq, a: sq - 8, pieza: M.tipo(b[sq]) });
+      }
+    }
+    return out;
+  }
+
+  /* Qué te llevas al ganar, según el nivel (0 = Muy fácil … 4 = Complicadísimo). */
+  const premio = nivel => ({ piezas: nivel >= 1, poder: nivel >= 2, rapido: nivel >= 3 });
+
+  lista.forEach(j => { j.piezas = j.retrato.replace('arte/', 'arte/piezas/'); });
+
+  const Jefes = { lista, decidir, niveles, jugada, pasarTurno, poderes, misOpciones, premio, NOMBRE_PIEZA };
   g.Jefes = Jefes;
   if (typeof module !== 'undefined' && module.exports) module.exports = Jefes;
 })(typeof globalThis !== 'undefined' ? globalThis : this);

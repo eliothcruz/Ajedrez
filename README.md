@@ -25,7 +25,21 @@ Se juega en: https://eliothcruz.github.io/Ajedrez/
 | Bruja del Pantano | Intercambia dos piezas tuyas |
 | La Sirena | Su canto arrastra una pieza tuya hacia ella |
 
-Los otros quince ya tienen retrato y aparecen como "Próximamente".
+Los otros quince ya tienen retrato y piezas, y aparecen como "Próximamente".
+
+## Recompensas
+
+Cada jefe juega con sus propias piezas. Tú empiezas con unas básicas y, al vencerlo, te llevas:
+
+| Le ganas en | Te llevas |
+|---|---|
+| Muy fácil | Nada: es para practicar |
+| Fácil | Sus piezas |
+| Normal | Sus piezas y su poder |
+| Difícil o Complicadísimo | Lo anterior, y ese poder carga más rápido |
+
+Antes de cada partida eliges qué piezas y qué poder llevas (uno). El poder se carga con tus turnos y se usa
+con el botón que aparece bajo el tablero. El avance se guarda en el navegador de cada aparato.
 
 ## Cómo abrirlo en la compu
 
@@ -37,5 +51,7 @@ En Windows, doble clic en `jugar.bat` (necesita Python instalado e internet).
 - `js/jefes.js`: los jefes, su ambiente, sus trampas y los niveles.
 - `js/juego.js`: lo que se ve y cómo transcurre la partida.
 - `arte/`: los retratos. `arte/LEEME.md` explica cómo añadir uno.
+- `arte/piezas/`: una hoja de piezas por jefe (claras arriba, oscuras abajo).
 - `herramientas/reducir.js`: pasa un retrato grande a su tamaño real de pixel art.
+- `herramientas/piezas.js`: prepara las hojas de piezas para el juego.
 - `pruebas/`: comprobaciones de las reglas y de las trampas (`node pruebas/jefes.prueba.js`).

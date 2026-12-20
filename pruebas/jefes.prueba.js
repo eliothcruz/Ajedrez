@@ -110,7 +110,50 @@ igual('sirena: jala el caballo para comérselo', op && op.de, 9);
 st = negras('4k3/3P4/8/8/8/8/8/4K3 b - -');
 igual('sirena: no corona peones con su canto', jefe('sirena').opciones(st).length, 0);
 
+/* ---- Los poderes robados: la misma trampa, de tu lado ---- */
+const blancas = () => M.nuevo();
+const reyNegroASalvo = s => !M.atacada(s, M.rey(s, 1), 0);
+for (const id of ['capitan', 'piedra', 'conde', 'bosque', 'bruja', 'sirena']) {
+  const o = J.misOpciones(id, blancas(), {});
+  igual('poder ' + id + ': hay opciones al inicio y sigue siendo tu turno', o.length > 0 && o.every(x => x.estado.turn === 0 && x.mio), true);
+  igual('poder ' + id + ': nunca deja al rey rival en jaque ni lo toca', o.every(x => reyNegroASalvo(x.estado) && x.estado.b[60] === 14), true);
+}
+ops = J.misOpciones('capitan', blancas(), {});
+igual('poder capitán: tu peón se vuelve alfil tuyo', ops.every(o => o.estado.b[o.sq] === M.B && o.toca.length === 1), true);
+ops = J.misOpciones('piedra', blancas(), {});
+igual('poder piedra: 15 piezas suyas posibles, 3 turnos', ops.length === 15 && ops.every(o => o.estado.stone[o.sq] === 3 && M.color(o.estado.b[o.sq]) === 1), true);
+ops = J.misOpciones('conde', blancas(), {});
+igual('poder conde: su peón pasa a ser tuyo', ops.every(o => o.estado.b[o.sq] === M.P), true);
+igual('poder conde: descarta los que darían jaque (d7 y f7)', ops.length, 6);
+ops = J.misOpciones('sirena', blancas(), {});
+igual('poder sirena: jala hacia ti (una fila menos)', ops.every(o => o.a === o.de - 8 && !o.estado.b[o.de]), true);
+ops = J.misOpciones('bruja', blancas(), {});
+igual('poder bruja: pide tocar dos piezas, en cualquier orden', ops.every(o => o.toca.length === 2) && ops.some(o => o.toca[0] === 57 && o.toca[1] === 59) && ops.some(o => o.toca[0] === 59 && o.toca[1] === 57), true);
+igual('poder inframundo: sin piezas tuyas caídas no hay nada', J.misOpciones('inframundo', blancas(), { caidasMias: [] }).length, 0);
+st = M.desdeFEN('4k3/8/8/8/8/8/8/4K3 w - -');
+ops = J.misOpciones('inframundo', st, { caidasMias: [M.P, M.R, M.N] });
+igual('poder inframundo: revive la mejor (torre) en tu primera fila', ops.length === 7 && ops.every(o => o.pieza === M.R && (o.sq >> 3) === 0), true);
+igual('poderes directos no piden objetivo', ['arena', 'cuervo', 'relojero'].every(id => J.poderes[id].directo && J.misOpciones(id, blancas(), {}).length === 0), true);
+
+/* Piedra por bando: a cada quien le baja el contador cuando mueve él. */
+st = M.nuevo(); st.stone[12] = 3; st.stone[52] = 3; st.b[20] = M.OBST; st.stone[20] = 2;
+let t1 = J.pasarTurno(st, 0);
+igual('pasar turno: tras mover tú baja tu piedra y las raíces, no la suya', '' + t1.stone[12] + t1.stone[52] + t1.stone[20], '231');
+t1 = J.pasarTurno(J.pasarTurno(t1, 1), 0);
+igual('pasar turno: la raíz se seca al llegar a cero', t1.b[20] === 0 && t1.stone[52] === 2 && t1.stone[12] === 1, true);
+
+/* Jugada prohibida: el jefe elige otra. */
+st = negras('4k3/8/8/8/8/8/3q4/R3K3 b - -');
+const mejorJ = J.jugada(st, 3);
+const otraJ = J.jugada(st, 3, mejorJ);
+igual('jefe con jugada vetada elige otra distinta', otraJ !== null && !(otraJ.from === mejorJ.from && otraJ.to === mejorJ.to), true);
+
+igual('premios: Muy fácil no da nada', JSON.stringify(J.premio(0)), '{"piezas":false,"poder":false,"rapido":false}');
+igual('premios: Fácil da piezas; Normal, además el poder', J.premio(1).piezas && !J.premio(1).poder && J.premio(2).poder && !J.premio(2).rapido && J.premio(3).rapido, true);
+
 /* ---- Datos de los jefes ---- */
+igual('todos tienen hoja de piezas', J.lista.every(j => fs.existsSync(path.join(__dirname, '..', j.piezas))), true);
+igual('los 10 jugables tienen poder robable', J.lista.filter(j => !j.pendiente).every(j => J.poderes[j.id]), true);
 const jugables = J.lista.filter(j => !j.pendiente);
 igual('hay 25 jefes en total', J.lista.length, 25);
 igual('10 se pueden jugar', jugables.length, 10);
@@ -121,11 +164,7 @@ igual('todo jugable tiene ambiente y frases', jugables.every(j => j.ambiente && 
 for (const j of jugables) {
   let s = M.nuevo(), carga = 0, espera = 0, trampas = 0, error = '', niebla = null, antesJ = null, vetada = null;
   const caidas = [];
-  const descontar = x => {
-    const stone = x.stone.map(v => (v > 0 ? v - 1 : 0)), b = x.b.slice();
-    for (let i = 0; i < 64; i++) if (b[i] === M.OBST && !stone[i]) b[i] = 0;
-    return { b, turn: x.turn, castle: x.castle, ep: x.ep, stone };
-  };
+  const descontar = x => J.pasarTurno(x, 0);
   try {
     for (let i = 0; i < 45; i++) {
       let ms = M.legales(s);
