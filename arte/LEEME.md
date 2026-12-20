@@ -30,7 +30,8 @@ Y en `js/juego.js`, el efecto con que se ve su trampa.
 ## Cuerpos completos
 
 `arte/cuerpos/<jefe>.png`: el jefe de pie, 256 x 256, fondo transparente y sin sombra ni piso. Los pies van en el
-punto (128, 244). El juego lo anima solo (respira, se mece, ondea), así que basta una pose quieta.
+punto (128, 244). El juego lo anima solo (respira, se mece, ondea), así que basta una pose quieta. En la partida se muestra de la
+cintura para arriba, sentado tras la mesa; cuánto se ve de cada jefe se ajusta en `CORTES` (`js/jefes.js`).
 Falta el del Capitán del Mar: mientras no exista `arte/cuerpos/capitan.png`, se ve su retrato.
 
 ## Piezas del jugador

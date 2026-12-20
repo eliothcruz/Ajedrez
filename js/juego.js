@@ -1,7 +1,7 @@
 /* Reyes Tramposos: lo que se ve y cómo transcurre la partida.
 
-   - El escenario es vertical y llena la pantalla (pensado para celular). Arriba, el jefe de cuerpo completo, de pie
-     en su arena y en movimiento, con su retrato en penumbra detrás; abajo, el suelo de la arena con el tablero.
+   - El escenario es vertical y llena la pantalla (pensado para celular). Arriba, el jefe sentado frente a ti, de la
+     cintura para arriba y en movimiento, con su retrato en penumbra detrás; abajo, la mesa de su arena con el tablero.
    - Las piezas de cada jefe son sprites de pie sobre el tablero. Tú empiezas con unas básicas (marfil y oro) y te
      quedas con las de cada jefe al vencerlo; también le robas su poder.
    - Todo lo que es pixel art (retrato, partículas, efectos) se dibuja sobre la MISMA rejilla de celdas del retrato. */
@@ -12,7 +12,7 @@
   const CDN = 'https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js';
   const ANCHO_LOGICO = 560;                 // pixeles de ancho con que se dibuja el 3D
 
-  let T, renderer, scene, camera, rayo, luzCalida, sombraJefe = null, suelo = null, cantoSuelo = null, zFondo = -5.5;
+  let T, renderer, scene, camera, rayo, luzCalida, suelo = null, cantoSuelo = null, zFondo = -5.5;
   let st = null, jefe = null, carga = 0, espera = 0, bloqueado = true, terminado = false, partida = 0;
   let nivel = 1, elegido = null;
   let sel = -1, movsSel = [];
@@ -163,19 +163,17 @@
   }
 
   /* =====================================================================
-     EL JEFE DE CUERPO COMPLETO: un sprite de pie al otro lado del tablero.
+     EL JEFE, SENTADO AL OTRO LADO DEL TABLERO: su sprite de cuerpo completo, del que la mesa tapa de la cintura abajo.
      Cada fotograma se vuelve a pintar corriendo filas y columnas enteras:
      respira, se mece y le ondea lo que le cuelga a los lados.
      ===================================================================== */
-  const Z_JEFE = -5.75, TAM_CUERPO = 0.7, PIE_CUERPO = 0.953125;
+  const CORTE_NORMAL = 0.56;
   let cuerpo = null, golpeHasta = 0;
 
   function cargarCuerpo(j) {
     const lc = $('cuerpo');
     cuerpo = null; lc.hidden = true;
     $('escenario').classList.remove('con-cuerpo');
-    if (sombraJefe) sombraJefe.visible = false;
-    ponerFondo(j.cuerpo ? Z_FONDO : -5.5);
     if (!j.cuerpo) return Promise.resolve();
     return new Promise(resolver => {
       const im = new Image();
@@ -191,10 +189,11 @@
           if (base[(y * W + x) * 4 + 3] > 127) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; sx += x; n++; }
         if (!n) { resolver(); return; }
         cuerpo = { de: j.id, W, H, base, ctx, img: ctx.createImageData(W, H), masc: new Uint8Array(W * H), x0, x1, y0, y1, eje: sx / n,
-          ultimo: 0, fase: Math.random() * 6, flota: !!(j.arena && j.arena.flota), aura: rgb(j.tema.acento), caja: null };
+          ultimo: 0, fase: Math.random() * 6, flota: !!(j.arena && j.arena.flota), aura: rgb(j.tema.acento), caja: null,
+          corte: (j.arena && j.arena.corte) || CORTE_NORMAL, nace: performance.now() };
         lc.hidden = false;
         $('escenario').classList.add('con-cuerpo');
-        lc.classList.remove('entra', 'embiste'); void lc.offsetWidth; lc.classList.add('entra');
+        lc.classList.remove('embiste');
         colocarCuerpo();
         pintarCuerpo(performance.now(), true);
         resolver();
@@ -204,8 +203,8 @@
     });
   }
 
-  /* Lo pone de pie en el suelo, detrás del tablero, tan grande como quepa bajo el globo de texto. */
-  /* Hasta dónde llega el suelo: más atrás cuando el jefe está de pie sobre él; con solo retrato, termina tras el tablero. */
+  /* Lo sienta al otro lado del tablero: se ve desde la cabeza hasta su "corte" (más o menos la cintura), que queda
+     justo en el borde de la mesa; de ahí para abajo lo tapa la mesa. Tan grande como quepa bajo el globo de texto. */
   function ponerFondo(z) {
     zFondo = z;
     if (!suelo) return;
@@ -216,17 +215,12 @@
     if (!cuerpo || !camera) return;
     const r = $('escenario').getBoundingClientRect();
     if (!r.width) return;
-    const v = new T.Vector3(0, MESA_Y, Z_JEFE).project(camera);
-    const pieX = (v.x + 1) / 2 * r.width, pieY = (1 - v.y) / 2 * r.height;
-    const techo = r.width * 0.15, alto = (cuerpo.y1 - cuerpo.y0 + (cuerpo.flota ? 8 : 0)) / cuerpo.H;
-    const lado = Math.min(r.width * TAM_CUERPO, (pieY - techo) / alto);
-    cuerpo.caja = { x: pieX - lado / 2, y: pieY - lado * PIE_CUERPO, lado };
-    Object.assign($('cuerpo').style, { left: cuerpo.caja.x + 'px', top: cuerpo.caja.y + 'px', width: lado + 'px', height: lado + 'px' });
-    if (sombraJefe) {
-      const ancho = (cuerpo.x1 - cuerpo.x0) / cuerpo.W * lado / r.width;           // fracción del ancho del escenario
-      sombraJefe.visible = true; sombraJefe.position.set(0, MESA_Y + .012, Z_JEFE);
-      sombraJefe.scale.set(Math.max(2.2, ancho * 9.5), 1, 1.5);
-    }
+    const c = cuerpo, v = new T.Vector3(0, MESA_Y, zFondo).project(camera);
+    const borde = (1 - v.y) / 2 * r.height + 3, techo = r.width * 0.16;           // dónde empieza la mesa y dónde acaba el globo
+    const visto = (c.y1 - c.y0) * c.corte;                                        // pixeles del dibujo que quedan a la vista
+    const e = Math.min((borde - techo) / visto, r.width * 1.5 / c.W), lado = c.W * e;
+    c.caja = { x: r.width / 2 - c.eje * e, y: borde - (c.y0 + visto) * e, lado };
+    Object.assign($('cuerpo').style, { left: c.caja.x + 'px', top: c.caja.y + 'px', width: lado + 'px', height: lado + 'px' });
   }
 
   function pintarCuerpo(ahora, forzar) {
@@ -241,6 +235,7 @@
     const golpe = ahora < golpeHasta, sacude = golpe ? (Math.floor(ahora / 55) % 2 ? 3 : -3) : 0, destello = golpe && golpeHasta - ahora > 260;
     const sube = c.flota ? Math.round(Math.sin(t * 1.3) * 3) - 4 : 0;
     const resp = Math.sin(t * 1.9), mece = Math.sin(t * 0.8), F = 1.7 + 1.5 * ag;
+    const luz = Math.min(1, Math.floor((ahora - c.nace) / 110) / 6);                // al entrar sale de la oscuridad, en seis pasos
     for (let r = 0; r < H; r++) {
       const k = Math.min(1, Math.max(0, (c.y1 - r) / alto));                       // 0 en los pies, 1 en la cabeza
       const peso = Math.min(1, Math.max(0, (k - 0.12) / 0.45));
@@ -255,7 +250,7 @@
         if (base[s + 3] < 128) continue;
         const q = (r * W + x) * 4;
         if (destello) { out[q] = (base[s] + 510) / 3; out[q + 1] = (base[s + 1] + 510) / 3; out[q + 2] = (base[s + 2] + 510) / 3; }
-        else { out[q] = base[s]; out[q + 1] = base[s + 1]; out[q + 2] = base[s + 2]; }
+        else { out[q] = base[s] * luz; out[q + 1] = base[s + 1] * luz; out[q + 2] = base[s + 2] * luz; }
         out[q + 3] = 255; masc[r * W + x] = 1;
       }
     }
@@ -277,7 +272,7 @@
   }
   /* Le duele perder una pieza; y se abalanza sobre el tablero cuando hace trampa. */
   function golpear() { golpeHasta = performance.now() + 380; }
-  function embestir() { const lc = $('cuerpo'); if (!cuerpo) return; lc.classList.remove('entra', 'embiste'); void lc.offsetWidth; lc.classList.add('embiste'); }
+  function embestir() { const lc = $('cuerpo'); if (!cuerpo) return; lc.classList.remove('embiste'); void lc.offsetWidth; lc.classList.add('embiste'); }
 
   /* =====================================================================
      EFECTOS EN PIXEL ART sobre todo el escenario (misma rejilla del retrato)
@@ -714,7 +709,6 @@
     cantoSuelo = new T.Mesh(new T.BoxGeometry(48, .5, .3), toon({ color: '#0e0a12' }));
     scene.add(cantoSuelo);
     ponerFondo(-5.5);
-    sombraJefe = new T.Mesh(geos.sombra, mats.sombra); sombraJefe.visible = false; scene.add(sombraJefe);
     geos.calco = new T.PlaneGeometry(1, 1); geos.calco.rotateX(-Math.PI / 2);
     /* cuatro tacos con una gema del color del jefe en las esquinas del marco */
     mats.gema = new T.MeshBasicMaterial({ color: '#49d7e6' });
@@ -744,7 +738,7 @@
   /* Coloca la cámara para que el tablero ocupe todo el alto disponible: su borde lejano queda bajo el retrato y el
      cercano deja abajo solo el sitio del aviso de turno. En un celular alto la vista queda casi desde arriba,
      así se ven bien todas las casillas. */
-  const BORDE = 4.55, Z_FONDO = -7;
+  const BORDE = 4.55;
   function encuadrar() {
     const r = $('escenario').getBoundingClientRect();
     if (!r.width || !r.height) return;
@@ -929,9 +923,8 @@
         const tam = k.tam * (1.15 + al() * .4);
         let x = 0, z = 0, libre = false;
         for (let intento = 0; intento < 40 && !libre; intento++) {
-          x = (al() * 2 - 1) * 6.3; z = zFondo + .4 + al() * (9.6 - zFondo);
+          x = (al() * 2 - 1) * 6.3; z = zFondo + .3 + al() * (9.6 - zFondo);
           libre = !(Math.abs(x) < 4.72 + tam / 2 && Math.abs(z) < 4.72 + tam / 2)          // no encima del tablero
-            && !(Math.abs(x) < 1.8 && z < -4.7)                                             // ni a los pies del jefe
             && !(Math.abs(x) < 2.7 && z > 4.7 && z < 7.3)                                   // ni bajo el aviso de turno y el botón del poder
             && !(botin && Math.hypot(x - PILA.x, z - PILA.z - .4) < 1.9)                    // ni donde se apila el botín
             && cosas.every(m => Math.hypot(m.position.x - x, m.position.z - z) > (tam + m.userData.tam) * .6);

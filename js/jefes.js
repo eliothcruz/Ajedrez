@@ -552,7 +552,8 @@
        colores  base, sombra, luz y detalle del piso
        cosas    [qué, cuántas, [color, sombra, luz, detalle]]: lo que hay regado alrededor del tablero
        clima    partículas que cruzan todo el escenario: cae, sube, viento o flota
-       flota    el jefe no pisa el suelo: se mece en el aire */
+       flota    el jefe no pisa el suelo: se mece en el aire
+       corte    qué parte del jefe se ve sobre la mesa, de la cabeza hacia abajo (0.56 = hasta la cintura) */
   const ARENAS = {
     capitan: { suelo: 'tablones', colores: ['#5a3a3c', '#2c1a22', '#74504a', '#c9933a'],
       cosas: [['moneda', 9, ['#e8b23a', '#a86a1c', '#fff0a8']], ['concha', 4, ['#d9c7b0', '#8a6a70', '#fff4e0']], ['estrella', 2, ['#c2503c', '#7a2430', '#f08a60']]],
@@ -586,10 +587,13 @@
       clima: [{ tipo: 'sube', n: 14, vel: .6, forma: 'burbuja', colores: ['200,250,255', '120,220,235'] }] }
   };
 
+  const CORTES = { arena: .56, piedra: .6, conde: .5, cuervo: .6, bosque: .56, inframundo: .56, relojero: .52, bruja: .6, sirena: .58 };
+
   lista.forEach(j => {
     j.piezas = j.retrato.replace('arte/', 'arte/piezas/');
     j.cuerpo = j.id === 'capitan' ? null : j.retrato.replace('arte/', 'arte/cuerpos/');      // el Capitán aún no tiene cuerpo completo
     j.arena = ARENAS[j.id] || null;
+    if (j.arena && CORTES[j.id]) j.arena.corte = CORTES[j.id];
   });
 
   const Jefes = { lista, decidir, niveles, jugada, pasarTurno, poderes, misOpciones, premio, NOMBRE_PIEZA };
