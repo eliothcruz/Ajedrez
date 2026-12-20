@@ -31,8 +31,9 @@ Los otros quince ya tienen retrato y piezas, y aparecen como "Próximamente".
 
 En la partida el jefe está sentado al otro lado del tablero, como un rival de verdad: se le ve de la cintura para
 arriba y la mesa le tapa el resto. Respira, se mece, le ondea la ropa, se sacude cuando le comes una pieza y se
-inclina sobre el tablero cuando hace trampa. Su retrato queda detrás, en penumbra. El Capitán aún no tiene
-cuerpo completo y se sigue viendo en retrato.
+inclina sobre el tablero cuando hace trampa. Detrás va su lugar, no su retrato: el desierto, la ciudadela, el castillo, el bosque…
+(`js/fondos.js` los pinta pixel a pixel). El jefe y su fondo ocupan un cuadro del ancho de la pantalla y el tablero
+queda debajo. El Capitán aún no tiene cuerpo completo y se sigue viendo en retrato.
 
 Cada jefe tiene su suelo (tablones, arena, losas, alfombra, musgo, placas de metal, lodo), cosas regadas alrededor
 del tablero y partículas en el aire. Todo eso se define en `ARENAS`, dentro de `js/jefes.js`.

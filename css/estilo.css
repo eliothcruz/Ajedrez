@@ -27,12 +27,10 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: var(--fondo)
 #penumbra { position: absolute; left: 0; top: 0; width: 100%; aspect-ratio: 7 / 8; pointer-events: none;
   background: radial-gradient(ellipse at 50% 45%, transparent 45%, rgba(3, 6, 12, .65) 100%); }
 /* el jefe, sentado al otro lado del tablero: se le ve de la cintura para arriba y la mesa le tapa el resto.
-   Su retrato queda atrás, en penumbra. Nada de filtros de CSS sobre su lienzo: en iPhone lo dejaban en negro. */
+   Detrás va su lugar (ver js/fondos.js), no su retrato. Nada de filtros de CSS sobre su lienzo: en iPhone lo dejaban en negro. */
 #cuerpo { position: absolute; image-rendering: pixelated; pointer-events: none; transform-origin: 50% 70%; }
 #cuerpo.embiste { animation: embiste .6s steps(7); }
 @keyframes embiste { 0%, 100% { transform: none; } 25% { transform: translateY(-2%) scale(1.02); } 55% { transform: translateY(4%) scale(1.08); } }
-#escenario.con-cuerpo #penumbra { background: rgba(3, 6, 12, .62); }
-#escenario.con-cuerpo .luz { opacity: .5; }
 #escena { position: absolute; inset: 0; width: 100%; height: 100%; display: block; image-rendering: pixelated; touch-action: none; cursor: pointer; }
 
 /* ---------- lo poco que hay encima del escenario ---------- */

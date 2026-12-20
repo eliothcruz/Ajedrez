@@ -1,7 +1,7 @@
 /* Reyes Tramposos: lo que se ve y cómo transcurre la partida.
 
    - El escenario es vertical y llena la pantalla (pensado para celular). Arriba, el jefe sentado frente a ti, de la
-     cintura para arriba y en movimiento, con su retrato en penumbra detrás; abajo, la mesa de su arena con el tablero.
+     cintura para arriba y en movimiento, con su lugar pintado detrás (js/fondos.js); abajo, la mesa con el tablero.
    - Las piezas de cada jefe son sprites de pie sobre el tablero. Tú empiezas con unas básicas (marfil y oro) y te
      quedas con las de cada jefe al vencerlo; también le robas su poder.
    - Todo lo que es pixel art (retrato, partículas, efectos) se dibuja sobre la MISMA rejilla de celdas del retrato. */
@@ -52,38 +52,46 @@
   let ret = null;
   const motas = [];
 
+  /* Lo que va detrás del jefe. Si está sentado a la mesa (tiene cuerpo completo), su lugar: un paisaje pintado por
+     js/fondos.js. Si solo tiene retrato, el retrato, con sus zonas que se mecen y sus ojos. */
+  const FONDO_COLS = 99, FONDO_FILAS = 113;
+  function montarFondo(j, cols, rows, base, a) {
+    const lr = $('retrato'), fondo = $('fondo');
+    lr.width = cols; lr.height = rows;
+    Object.assign(lr.style, { left: '0', top: '0', width: '100%', height: '100%' });
+    const ctx = lr.getContext('2d', { willReadFrequently: true });
+    ret = {
+      de: j.id, cols, rows, base, ctx, img: ctx.createImageData(cols, rows), ultimo: 0, fase: 0,
+      ondas: (a.ondas || []).map(o => ({ cx: o.x * cols, cy: o.y * rows, rx: o.rx * cols, ry: o.ry * rows, ax: o.ax, ay: o.ay, vel: o.vel, fase: o.fase })),
+      ojos: (a.ojos || []).map(o => ({ x0: Math.floor(o.x * cols), y0: Math.floor(o.y * rows), x1: Math.ceil((o.x + o.w) * cols), y1: Math.ceil((o.y + o.h) * rows) })),
+      emisores: (a.emisores || []).map(e => Object.assign({}, e, { x: e.x * cols, y: e.y * rows, w: e.w * cols, h: e.h * rows, colores: e.colores.map(terna) }))
+    };
+    for (const l of a.luces || []) {
+      const d = document.createElement('div');
+      d.className = 'luz ' + l.ritmo;
+      Object.assign(d.style, { left: l.x * 100 + '%', top: l.y * 100 + '%', width: l.tam * 100 + '%',
+        background: 'radial-gradient(circle, rgba(' + l.color + ',.5) 0%, rgba(' + l.color + ',.16) 40%, transparent 70%)' });
+      fondo.appendChild(d);
+    }
+    ajustarGarra();
+    pintarRetrato(performance.now(), true);
+  }
   function cargarRetrato(j) {
     ret = null; motas.length = 0;
-    const fondo = $('fondo');
-    fondo.querySelectorAll('.luz').forEach(e => e.remove());
+    $('fondo').querySelectorAll('.luz').forEach(e => e.remove());
     const lr = $('retrato');
     lr.getContext('2d').clearRect(0, 0, lr.width, lr.height);
+    const lugar = j.cuerpo && window.Fondos ? window.Fondos.pintar(j.id, FONDO_COLS, FONDO_FILAS) : null;
+    if (lugar) { montarFondo(j, FONDO_COLS, FONDO_FILAS, lugar.datos, lugar); return Promise.resolve(); }
     return new Promise(resolver => {
       const im = new Image();
       im.onload = () => {
         if (jefe !== j) { resolver(); return; }
         const cols = im.naturalWidth, rows = im.naturalHeight;
         lr.width = cols; lr.height = rows;
-        Object.assign(lr.style, { left: '0', top: '0', width: '100%', height: '100%' });
         const ctx = lr.getContext('2d', { willReadFrequently: true });
         ctx.drawImage(im, 0, 0);
-        const base = new Uint8ClampedArray(ctx.getImageData(0, 0, cols, rows).data);
-        const a = j.ambiente || {};
-        ret = {
-          de: j.id, cols, rows, base, ctx, img: ctx.createImageData(cols, rows), ultimo: 0, fase: 0,
-          ondas: (a.ondas || []).map(o => ({ cx: o.x * cols, cy: o.y * rows, rx: o.rx * cols, ry: o.ry * rows, ax: o.ax, ay: o.ay, vel: o.vel, fase: o.fase })),
-          ojos: (a.ojos || []).map(o => ({ x0: Math.floor(o.x * cols), y0: Math.floor(o.y * rows), x1: Math.ceil((o.x + o.w) * cols), y1: Math.ceil((o.y + o.h) * rows) })),
-          emisores: (a.emisores || []).map(e => Object.assign({}, e, { x: e.x * cols, y: e.y * rows, w: e.w * cols, h: e.h * rows, colores: e.colores.map(terna) }))
-        };
-        for (const l of a.luces || []) {
-          const d = document.createElement('div');
-          d.className = 'luz ' + l.ritmo;
-          Object.assign(d.style, { left: l.x * 100 + '%', top: l.y * 100 + '%', width: l.tam * 100 + '%',
-            background: 'radial-gradient(circle, rgba(' + l.color + ',.5) 0%, rgba(' + l.color + ',.16) 40%, transparent 70%)' });
-          fondo.appendChild(d);
-        }
-        ajustarGarra();
-        pintarRetrato(performance.now(), true);
+        montarFondo(j, cols, rows, new Uint8ClampedArray(ctx.getImageData(0, 0, cols, rows).data), j.ambiente || {});
         resolver();
       };
       im.onerror = () => resolver();
@@ -218,7 +226,7 @@
     const c = cuerpo, v = new T.Vector3(0, MESA_Y, zFondo).project(camera);
     const borde = (1 - v.y) / 2 * r.height + 3, techo = r.width * 0.16;           // dónde empieza la mesa y dónde acaba el globo
     const visto = (c.y1 - c.y0) * c.corte;                                        // pixeles del dibujo que quedan a la vista
-    const e = Math.min((borde - techo) / visto, r.width * 1.5 / c.W), lado = c.W * e;
+    const e = Math.min((borde - techo) / visto, r.width * 1.06 / (c.x1 - c.x0), r.width * 1.7 / c.W), lado = c.W * e;
     c.caja = { x: r.width / 2 - c.eje * e, y: borde - (c.y0 + visto) * e, lado };
     Object.assign($('cuerpo').style, { left: c.caja.x + 'px', top: c.caja.y + 'px', width: lado + 'px', height: lado + 'px' });
   }
@@ -745,7 +753,10 @@
     document.documentElement.style.setProperty('--w', r.width + 'px');
     const lw = ANCHO_LOGICO, lh = Math.round(lw * r.height / r.width);
     renderer.setSize(lw, lh, false);
-    const yLejos = 0.80 * lw, altoDeseado = Math.max(0.5 * lw, Math.min(lh - 0.27 * lw, yLejos + 1.02 * lw) - yLejos);
+    /* El jefe y su fondo mandan: se quedan con un cuadro del ancho de la pantalla (si cabe) y el tablero ocupa lo demás,
+       sin bajar de un alto en que las casillas se sigan viendo bien. Abajo queda el sitio del aviso de turno. */
+    const reserva = 0.27 * lw, altoDeseado = Math.max(0.76 * lw, Math.min(0.95 * lw, lh - reserva - 1.0 * lw));
+    const yLejos = Math.max(0.5 * lw, Math.min(1.08 * lw, lh - reserva - altoDeseado));
     camera.clearViewOffset(); camera.aspect = 1; camera.updateProjectionMatrix();
     const poner = (ang, d) => { camera.position.set(0, d * Math.sin(ang), d * Math.cos(ang)); camera.lookAt(0, 0, 0); camera.updateMatrixWorld(true); };
     const ndc = (x, y, z) => new T.Vector3(x, y, z).project(camera);
