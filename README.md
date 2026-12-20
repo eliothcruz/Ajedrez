@@ -27,6 +27,15 @@ Se juega en: https://eliothcruz.github.io/Ajedrez/
 
 Los otros quince ya tienen retrato y piezas, y aparecen como "Próximamente".
 
+## La arena
+
+En la partida el jefe está de pie al otro lado del tablero: respira, se mece, le ondea la ropa, se sacude cuando le
+comes una pieza y se abalanza cuando hace trampa. Su retrato queda detrás, en penumbra. El Capitán aún no tiene
+cuerpo completo y se sigue viendo en retrato.
+
+Cada jefe tiene su suelo (tablones, arena, losas, alfombra, musgo, placas de metal, lodo), cosas regadas alrededor
+del tablero y partículas en el aire. Todo eso se define en `ARENAS`, dentro de `js/jefes.js`.
+
 ## Recompensas
 
 Cada jefe juega con sus propias piezas. Tú empiezas con unas básicas y, al vencerlo, te llevas:
@@ -52,6 +61,7 @@ En Windows, doble clic en `jugar.bat` (necesita Python instalado e internet).
 - `js/juego.js`: lo que se ve y cómo transcurre la partida.
 - `arte/`: los retratos. `arte/LEEME.md` explica cómo añadir uno.
 - `arte/piezas/`: una hoja de piezas por jefe (claras arriba, oscuras abajo).
+- `arte/cuerpos/`: el jefe de cuerpo completo (256 x 256, fondo transparente, pies en el punto 0.5, 0.953).
 - `herramientas/reducir.js`: pasa un retrato grande a su tamaño real de pixel art.
 - `herramientas/piezas.js`: prepara las hojas de piezas para el juego.
 - `pruebas/`: comprobaciones de las reglas y de las trampas (`node pruebas/jefes.prueba.js`).

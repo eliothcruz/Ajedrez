@@ -546,7 +546,51 @@
   /* Qué te llevas al ganar, según el nivel (0 = Muy fácil … 4 = Complicadísimo). */
   const premio = nivel => ({ piezas: nivel >= 1, poder: nivel >= 2, rapido: nivel >= 3 });
 
-  lista.forEach(j => { j.piezas = j.retrato.replace('arte/', 'arte/piezas/'); });
+  /* ------------------------------------------------------------------
+     La arena de cada jefe: de qué es el suelo, qué hay tirado en él y qué flota en el aire.
+       suelo    dibujo del piso (tablones, arena, losas, alfombra, musgo, placas, lodo)
+       colores  base, sombra, luz y detalle del piso
+       cosas    [qué, cuántas, [color, sombra, luz, detalle]]: lo que hay regado alrededor del tablero
+       clima    partículas que cruzan todo el escenario: cae, sube, viento o flota
+       flota    el jefe no pisa el suelo: se mece en el aire */
+  const ARENAS = {
+    capitan: { suelo: 'tablones', colores: ['#5a3a3c', '#2c1a22', '#74504a', '#c9933a'],
+      cosas: [['moneda', 9, ['#e8b23a', '#a86a1c', '#fff0a8']], ['concha', 4, ['#d9c7b0', '#8a6a70', '#fff4e0']], ['estrella', 2, ['#c2503c', '#7a2430', '#f08a60']]],
+      clima: [{ tipo: 'flota', n: 9, colores: ['255,214,120', '201,147,58'] }] },
+    arena: { suelo: 'arena', colores: ['#b98a4c', '#7c5430', '#dcb672', '#f2d79a'],
+      cosas: [['hueso', 5, ['#efe3c4', '#a8946c', '#ffffff']], ['piedra', 6, ['#a07a4a', '#5e4228', '#d2a86a']], ['moneda', 3, ['#f2c46b', '#a8742a', '#fff4c0']]],
+      clima: [{ tipo: 'viento', n: 22, vel: 1.5, colores: ['242,196,107', '201,160,92', '255,236,180'] }] },
+    piedra: { suelo: 'losas', colores: ['#4c5562', '#262b34', '#687382', '#4fd18a'],
+      cosas: [['grieta', 5, ['#5fe39a', '#12161c', '#c8ffe0']], ['piedra', 8, ['#7b8592', '#3c434e', '#a9b3bf']], ['hoja', 5, ['#4f8a4a', '#274a2c', '#86c06a']]],
+      clima: [{ tipo: 'cae', n: 7, vel: .5, colores: ['150,160,172', '110,120,132'] }, { tipo: 'flota', n: 6, colores: ['95,227,154', '200,255,224'] }] },
+    conde: { suelo: 'alfombra', colores: ['#5a1622', '#330a14', '#7a2432', '#b8893a'],
+      cosas: [['petalo', 12, ['#d8283c', '#7a0f20', '#ff6a78']], ['moneda', 3, ['#b8893a', '#6a4a1c', '#f2d79a']], ['runa', 2, ['#ff4d5e']]],
+      clima: [{ tipo: 'cae', n: 8, vel: .45, forma: 'hoja', colores: ['216,40,60', '122,15,32'] }] },
+    cuervo: { suelo: 'losas', colores: ['#3a2e52', '#1c1430', '#52446e', '#c9933a'],
+      cosas: [['pluma', 9, ['#2a2440', '#0e0a1a', '#6a5a9a']], ['moneda', 4, ['#e8b23a', '#a86a1c', '#fff0a8']], ['hueso', 3, ['#d9d2c0', '#8a8272', '#ffffff']]],
+      clima: [{ tipo: 'cae', n: 7, vel: .6, forma: 'hoja', colores: ['40,34,66', '90,76,140'] }] },
+    bosque: { suelo: 'musgo', colores: ['#33502e', '#1a2c1a', '#4c7040', '#d9c24a'],
+      cosas: [['hongo', 6, ['#c8342c', '#701a1c', '#fff2e0']], ['hoja', 10, ['#8a9a3a', '#4a5a20', '#c8d060']], ['piedra', 4, ['#6a7260', '#383e34', '#96a088']]],
+      clima: [{ tipo: 'cae', n: 9, vel: .5, forma: 'hoja', colores: ['150,220,90', '201,180,70', '90,150,60'] }, { tipo: 'flota', n: 7, colores: ['200,255,120', '125,255,90'] }] },
+    inframundo: { suelo: 'losas', colores: ['#2c2640', '#120e1e', '#40385a', '#39c8d8'],
+      cosas: [['grieta', 6, ['#3fe0e8', '#0a0812', '#c0fbff']], ['hueso', 7, ['#cfd8dc', '#77848c', '#ffffff']], ['runa', 3, ['#3fe0e8']]],
+      clima: [{ tipo: 'sube', n: 14, vel: .8, colores: ['160,250,255', '63,224,232', '30,110,130'] }] },
+    relojero: { suelo: 'placas', colores: ['#3a4a48', '#1a2424', '#53685f', '#c9933a'],
+      cosas: [['engrane', 8, ['#d9a53c', '#8a5a1c', '#ffe6a0']], ['engrane', 4, ['#8a9aa0', '#4a5a60', '#c8d4d8']], ['moneda', 3, ['#d9a53c', '#8a5a1c', '#ffe6a0']]],
+      clima: [{ tipo: 'flota', n: 10, colores: ['255,196,84', '242,169,59'] }] },
+    bruja: { suelo: 'lodo', colores: ['#3a3a26', '#1c2014', '#525236', '#9be03a'],
+      cosas: [['charco', 4, ['#2a3a1e', '#141c10', '#9be03a']], ['nenufar', 7, ['#5a9a3a', '#2c5a24', '#a0d860']], ['hongo', 4, ['#8a4aa0', '#4a2460', '#f0d8ff']]],
+      clima: [{ tipo: 'sube', n: 8, vel: .35, colores: ['200,255,110', '120,215,60'] }, { tipo: 'flota', n: 6, colores: ['182,242,58', '230,255,170'] }] },
+    sirena: { suelo: 'arena', colores: ['#2c5a6a', '#16303e', '#40808a', '#8fe6e0'], flota: true,
+      cosas: [['concha', 8, ['#e8c8d0', '#9a6a80', '#fff4f6']], ['estrella', 4, ['#e8744a', '#9a3a2c', '#ffb08a']], ['piedra', 5, ['#4a7a82', '#24444c', '#7ab0b4']]],
+      clima: [{ tipo: 'sube', n: 14, vel: .6, forma: 'burbuja', colores: ['200,250,255', '120,220,235'] }] }
+  };
+
+  lista.forEach(j => {
+    j.piezas = j.retrato.replace('arte/', 'arte/piezas/');
+    j.cuerpo = j.id === 'capitan' ? null : j.retrato.replace('arte/', 'arte/cuerpos/');      // el Capitán aún no tiene cuerpo completo
+    j.arena = ARENAS[j.id] || null;
+  });
 
   const Jefes = { lista, decidir, niveles, jugada, pasarTurno, poderes, misOpciones, premio, NOMBRE_PIEZA };
   g.Jefes = Jefes;

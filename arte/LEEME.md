@@ -26,3 +26,14 @@ En `js/jefes.js`, además del retrato:
 - `tema`: los colores de su tablero, de sus piezas y de la mesa.
 
 Y en `js/juego.js`, el efecto con que se ve su trampa.
+
+## Cuerpos completos
+
+`arte/cuerpos/<jefe>.png`: el jefe de pie, 256 x 256, fondo transparente y sin sombra ni piso. Los pies van en el
+punto (128, 244). El juego lo anima solo (respira, se mece, ondea), así que basta una pose quieta.
+Falta el del Capitán del Mar: mientras no exista `arte/cuerpos/capitan.png`, se ve su retrato.
+
+## Piezas del jugador
+
+Las piezas con que empieza el jugador se modelan por código (marfil, oro y gema azul) al tamaño promedio de las de
+los jefes. Si se prefiere un juego dibujado, debe seguir el mismo acomodo que las hojas de `arte/piezas/`.

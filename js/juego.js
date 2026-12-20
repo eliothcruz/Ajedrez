@@ -1,9 +1,9 @@
 /* Reyes Tramposos: lo que se ve y cómo transcurre la partida.
 
-   - El escenario es vertical y llena la pantalla (pensado para celular). Arriba, el retrato del jefe en pixel art,
-     que se mueve; abajo, la mesa con el tablero.
-   - Las piezas de cada jefe son sprites de pie sobre el tablero. Tú empiezas con unas básicas (3D) y te quedas
-     con las de cada jefe al vencerlo; también le robas su poder.
+   - El escenario es vertical y llena la pantalla (pensado para celular). Arriba, el jefe de cuerpo completo, de pie
+     en su arena y en movimiento, con su retrato en penumbra detrás; abajo, el suelo de la arena con el tablero.
+   - Las piezas de cada jefe son sprites de pie sobre el tablero. Tú empiezas con unas básicas (marfil y oro) y te
+     quedas con las de cada jefe al vencerlo; también le robas su poder.
    - Todo lo que es pixel art (retrato, partículas, efectos) se dibuja sobre la MISMA rejilla de celdas del retrato. */
 (function () {
   'use strict';
@@ -12,7 +12,7 @@
   const CDN = 'https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js';
   const ANCHO_LOGICO = 560;                 // pixeles de ancho con que se dibuja el 3D
 
-  let T, renderer, scene, camera, rayo, luzCalida;
+  let T, renderer, scene, camera, rayo, luzCalida, sombraJefe = null, suelo = null, cantoSuelo = null, zFondo = -5.5;
   let st = null, jefe = null, carga = 0, espera = 0, bloqueado = true, terminado = false, partida = 0;
   let nivel = 1, elegido = null;
   let sel = -1, movsSel = [];
@@ -163,6 +163,123 @@
   }
 
   /* =====================================================================
+     EL JEFE DE CUERPO COMPLETO: un sprite de pie al otro lado del tablero.
+     Cada fotograma se vuelve a pintar corriendo filas y columnas enteras:
+     respira, se mece y le ondea lo que le cuelga a los lados.
+     ===================================================================== */
+  const Z_JEFE = -5.75, TAM_CUERPO = 0.7, PIE_CUERPO = 0.953125;
+  let cuerpo = null, golpeHasta = 0;
+
+  function cargarCuerpo(j) {
+    const lc = $('cuerpo');
+    cuerpo = null; lc.hidden = true;
+    $('escenario').classList.remove('con-cuerpo');
+    if (sombraJefe) sombraJefe.visible = false;
+    ponerFondo(j.cuerpo ? Z_FONDO : -5.5);
+    if (!j.cuerpo) return Promise.resolve();
+    return new Promise(resolver => {
+      const im = new Image();
+      im.onload = () => {
+        if (jefe !== j) { resolver(); return; }
+        const W = im.naturalWidth, H = im.naturalHeight;
+        lc.width = W; lc.height = H;
+        const ctx = lc.getContext('2d', { willReadFrequently: true });
+        ctx.clearRect(0, 0, W, H); ctx.drawImage(im, 0, 0);
+        const base = new Uint8ClampedArray(ctx.getImageData(0, 0, W, H).data);
+        let x0 = W, x1 = 0, y0 = H, y1 = 0, sx = 0, n = 0;
+        for (let y = 0; y < H; y++) for (let x = 0; x < W; x++)
+          if (base[(y * W + x) * 4 + 3] > 127) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; sx += x; n++; }
+        if (!n) { resolver(); return; }
+        cuerpo = { de: j.id, W, H, base, ctx, img: ctx.createImageData(W, H), masc: new Uint8Array(W * H), x0, x1, y0, y1, eje: sx / n,
+          ultimo: 0, fase: Math.random() * 6, flota: !!(j.arena && j.arena.flota), aura: rgb(j.tema.acento), caja: null };
+        lc.hidden = false;
+        $('escenario').classList.add('con-cuerpo');
+        lc.classList.remove('entra', 'embiste'); void lc.offsetWidth; lc.classList.add('entra');
+        colocarCuerpo();
+        pintarCuerpo(performance.now(), true);
+        resolver();
+      };
+      im.onerror = () => resolver();
+      im.src = j.cuerpo;
+    });
+  }
+
+  /* Lo pone de pie en el suelo, detrás del tablero, tan grande como quepa bajo el globo de texto. */
+  /* Hasta dónde llega el suelo: más atrás cuando el jefe está de pie sobre él; con solo retrato, termina tras el tablero. */
+  function ponerFondo(z) {
+    zFondo = z;
+    if (!suelo) return;
+    suelo.position.set(0, MESA_Y, z + 22);
+    cantoSuelo.position.set(0, MESA_Y - .23, z - .05);
+  }
+  function colocarCuerpo() {
+    if (!cuerpo || !camera) return;
+    const r = $('escenario').getBoundingClientRect();
+    if (!r.width) return;
+    const v = new T.Vector3(0, MESA_Y, Z_JEFE).project(camera);
+    const pieX = (v.x + 1) / 2 * r.width, pieY = (1 - v.y) / 2 * r.height;
+    const techo = r.width * 0.15, alto = (cuerpo.y1 - cuerpo.y0 + (cuerpo.flota ? 8 : 0)) / cuerpo.H;
+    const lado = Math.min(r.width * TAM_CUERPO, (pieY - techo) / alto);
+    cuerpo.caja = { x: pieX - lado / 2, y: pieY - lado * PIE_CUERPO, lado };
+    Object.assign($('cuerpo').style, { left: cuerpo.caja.x + 'px', top: cuerpo.caja.y + 'px', width: lado + 'px', height: lado + 'px' });
+    if (sombraJefe) {
+      const ancho = (cuerpo.x1 - cuerpo.x0) / cuerpo.W * lado / r.width;           // fracción del ancho del escenario
+      sombraJefe.visible = true; sombraJefe.position.set(0, MESA_Y + .012, Z_JEFE);
+      sombraJefe.scale.set(Math.max(2.2, ancho * 9.5), 1, 1.5);
+    }
+  }
+
+  function pintarCuerpo(ahora, forzar) {
+    const c = cuerpo;
+    if (!c || (!forzar && ahora - c.ultimo < 95)) return;                // unos 10 dibujos por segundo
+    const dt = Math.min(0.3, (ahora - c.ultimo) / 1000) || 0.1;
+    c.ultimo = ahora;
+    const enojado = ahora < enojoHasta, ag = Math.max(agitacion, enojado ? 1 : 0);
+    c.fase += dt * (1 + 1.1 * ag);
+    const { W, H, base, masc } = c, out = c.img.data, t = c.fase, alto = c.y1 - c.y0, medio = Math.max(c.eje - c.x0, c.x1 - c.eje);
+    out.fill(0); masc.fill(0);
+    const golpe = ahora < golpeHasta, sacude = golpe ? (Math.floor(ahora / 55) % 2 ? 3 : -3) : 0, destello = golpe && golpeHasta - ahora > 260;
+    const sube = c.flota ? Math.round(Math.sin(t * 1.3) * 3) - 4 : 0;
+    const resp = Math.sin(t * 1.9), mece = Math.sin(t * 0.8), F = 1.7 + 1.5 * ag;
+    for (let r = 0; r < H; r++) {
+      const k = Math.min(1, Math.max(0, (c.y1 - r) / alto));                       // 0 en los pies, 1 en la cabeza
+      const peso = Math.min(1, Math.max(0, (k - 0.12) / 0.45));
+      const sr = r + Math.round(resp * 1.6 * peso) - sube;                         // la fila del dibujo original que cae aquí
+      if (sr < 0 || sr >= H) continue;
+      const dxFila = Math.round(mece * 2.2 * k * k) + sacude, onda = Math.sin(t * 2.7 + r * 0.085);
+      for (let x = 0; x < W; x++) {
+        const lejos = (Math.abs(x - c.eje) / medio - 0.32) / 0.68;                 // lo que cuelga lejos del eje ondea más
+        const sx = x - dxFila - (lejos > 0 ? Math.round(F * lejos * onda) : 0);
+        if (sx < 0 || sx >= W) continue;
+        const s = (sr * W + sx) * 4;
+        if (base[s + 3] < 128) continue;
+        const q = (r * W + x) * 4;
+        if (destello) { out[q] = (base[s] + 510) / 3; out[q + 1] = (base[s + 1] + 510) / 3; out[q + 2] = (base[s + 2] + 510) / 3; }
+        else { out[q] = base[s]; out[q + 1] = base[s + 1]; out[q + 2] = base[s + 2]; }
+        out[q + 3] = 255; masc[r * W + x] = 1;
+      }
+    }
+    /* cuando está por hacer trampa lo rodea un resplandor de su color, que late */
+    if (ag > 0.4) {
+      const a = c.aura, ancho = Math.sin(t * 5) > 0 ? 3 : 2;
+      for (let r = ancho; r < H - ancho; r++)
+        for (let x = ancho; x < W - ancho; x++) {
+          const i = r * W + x;
+          if (masc[i]) continue;
+          let d = 0;
+          for (let e = 1; e <= ancho && !d; e++) if (masc[i - e] || masc[i + e] || masc[i - e * W] || masc[i + e * W]) d = e;
+          if (!d) continue;
+          const q = i * 4;
+          out[q] = a[0]; out[q + 1] = a[1]; out[q + 2] = a[2]; out[q + 3] = d === 1 ? 255 : d === 2 ? 170 : 90;
+        }
+    }
+    c.ctx.putImageData(c.img, 0, 0);
+  }
+  /* Le duele perder una pieza; y se abalanza sobre el tablero cuando hace trampa. */
+  function golpear() { golpeHasta = performance.now() + 380; }
+  function embestir() { const lc = $('cuerpo'); if (!cuerpo) return; lc.classList.remove('entra', 'embiste'); void lc.offsetWidth; lc.classList.add('embiste'); }
+
+  /* =====================================================================
      EFECTOS EN PIXEL ART sobre todo el escenario (misma rejilla del retrato)
      ===================================================================== */
   const capas = [];
@@ -176,7 +293,7 @@
     const pix = (q, r, c) => {
       q = Math.floor(q); r = Math.floor(r);
       if (q < 0 || r < 0 || q >= cols || r >= rows) return;
-      const i = (r * cols + q) * 4; o[i] = c[0]; o[i + 1] = c[1]; o[i + 2] = c[2]; o[i + 3] = 255;
+      const i = (r * cols + q) * 4; o[i] = c[0]; o[i + 1] = c[1]; o[i + 2] = c[2]; o[i + 3] = c[3] === undefined ? 255 : c[3];
     };
     for (const capa of capas.slice()) capa(pix, ahora / 1000, cols, rows);
     ret.ctxGarra.putImageData(ret.imgGarra, 0, 0);
@@ -190,6 +307,13 @@
   }
   const celdaCasilla = (sq, alto) => celdaDe(px(sq), alto === undefined ? 0.7 : alto, pz(sq));
   const celdaRetrato = (fx, fy) => ({ x: fx * ret.cols, y: fy * ret.rows });
+  /* De dónde salen las trampas del jefe: de su pecho si está de pie, o de ese punto de su retrato. */
+  function celdaJefe(fx, fy) {
+    if (!cuerpo || !cuerpo.caja) return celdaRetrato(fx, fy);
+    const r = $('escenario').getBoundingClientRect(), c = cuerpo, e = c.caja.lado / c.W;
+    const x = c.caja.x + (c.eje + (fx - .5) * (c.x1 - c.x0) * .5) * e, y = c.caja.y + (c.y0 + (c.y1 - c.y0) * .3) * e;
+    return { x: x / r.width * ret.cols, y: (y / r.height) / ret.porFila };
+  }
 
   /* Un puñado de partículas que salen de un punto y se apagan solas. */
   function rafaga(cx, cy, n, colores, o) {
@@ -363,39 +487,108 @@
       im.src = j.piezas;
     });
   }
-  /* Las piezas básicas (las tuyas antes de ganarle a nadie) son los modelos 3D "fotografiados" de frente y
-     guardados como una hoja igual a las de los jefes. Así se ven de pie como las demás, aunque la cámara
-     mire el tablero casi desde arriba. */
+  /* Tus piezas de inicio: marfil tallado con filetes de oro y una gema azul, sobre peana redonda de tres escalones.
+     Se modelan en 3D y se "fotografían" de frente a una hoja igual a las de los jefes y a su mismo tamaño:
+     MEDIDA es el ancho y el alto promedio, en pixeles de la celda de 128, de las piezas de los jefes. */
+  const MEDIDA = { 6: [88, 116], 5: [83, 109], 3: [67, 101], 2: [72, 95], 4: [70, 90], 1: [60, 68] };
+  function modeloBasico(tipo) {
+    const partes = [], pon = (geo, mat, x, y, z) => { geo.translate(x || 0, y || 0, z || 0); partes.push([geo, mat]); };
+    const aro = (r, y, alto) => pon(new T.CylinderGeometry(r, r, alto || .05, 18), 'oro', 0, y, 0);
+    const rb = { 1: .36, 2: .42, 3: .40, 4: .42, 5: .48, 6: .50 }[tipo];
+    pon(torno([[0, 0], [rb, 0], [rb, .09], [0, .09]]), 'marfil');                                  // la peana
+    pon(torno([[0, .09], [rb * .86, .09], [rb * .86, .17], [0, .17]]), 'oro');
+    pon(torno([[0, .17], [rb * .72, .17], [rb * .72, .25], [rb * .6, .27], [0, .27]]), 'marfil');
+    pon(new T.OctahedronGeometry(.075), 'gema', 0, .13, rb * .86);
+    if (tipo === M.P) {
+      pon(torno([[0, .27], [.2, .27], [.12, .42], [.1, .5], [0, .5]]), 'marfil');
+      aro(.17, .52);
+      pon(new T.SphereGeometry(.18, 14, 10), 'marfil', 0, .7, 0);
+    } else if (tipo === M.R) {
+      pon(torno([[0, .27], [.27, .27], [.23, .38], [.23, .76], [.3, .8], [.3, .92], [0, .92]]), 'marfil');
+      aro(.245, .7, .06);
+      for (let i = 0; i < 6; i++) { const a = i / 6 * Math.PI * 2 + Math.PI / 6; pon(new T.BoxGeometry(.15, .13, .13).rotateY(a), 'marfil', Math.sin(a) * .235, .985, Math.cos(a) * .235); }
+      pon(new T.BoxGeometry(.13, .2, .04), 'hueco', 0, .48, .225);
+      pon(new T.CylinderGeometry(.065, .065, .04, 10).rotateX(Math.PI / 2), 'hueco', 0, .58, .225);
+    } else if (tipo === M.B) {
+      pon(torno([[0, .27], [.2, .27], [.12, .42], [.1, .56], [0, .56]]), 'marfil');
+      aro(.18, .58);
+      pon(torno([[0, .6], [.13, .6], [.2, .72], [.2, .84], [.15, .98], [.07, 1.08], [0, 1.12]]), 'marfil');
+      pon(new T.SphereGeometry(.06, 10, 8), 'oro', 0, 1.16, 0);
+      pon(new T.BoxGeometry(.045, .3, .05).rotateZ(-.65), 'hueco', .03, .9, .17);
+      pon(new T.OctahedronGeometry(.05), 'gema', -.07, .73, .19);
+    } else if (tipo === M.N) {
+      pon(torno([[0, .27], [.25, .27], [.21, .34], [0, .34]]), 'marfil');
+      const forma = pts => { const f = new T.Shape(); pts.forEach((p, i) => (i ? f.lineTo(-p[0], p[1]) : f.moveTo(-p[0], p[1]))); return f; };      // mira a la izquierda, como los de los jefes
+      pon(new T.ExtrudeGeometry(forma(PERFIL.cabezaCaballo), { depth: .24, bevelEnabled: true, bevelThickness: .03, bevelSize: .03, bevelSegments: 1 }), 'marfil', 0, .06, -.12);
+      pon(new T.ExtrudeGeometry(forma([[-.2, .3], [-.28, .56], [-.2, .88], [-.08, 1.08], [.03, 1.18], [-.02, 1.02], [-.1, .86], [-.17, .56], [-.13, .3]]), { depth: .12, bevelEnabled: false }), 'oro', 0, .06, -.06);
+      pon(new T.SphereGeometry(.035, 8, 6), 'hueco', -.11, .96, .15);
+      aro(.215, .36, .05);
+    } else if (tipo === M.Q) {
+      pon(torno([[0, .27], [.27, .27], [.16, .5], [.12, .8], [.19, .86], [.12, .9], [.17, 1.0], [.24, 1.1], [0, 1.1]]), 'marfil');
+      aro(.2, .86); aro(.245, 1.11, .06);
+      for (let i = 0; i < 7; i++) { const a = i / 7 * Math.PI * 2; pon(new T.ConeGeometry(.05, .18, 6), 'oro', Math.sin(a) * .2, 1.23, Math.cos(a) * .2); }
+      pon(new T.SphereGeometry(.08, 10, 8), 'gema', 0, 1.2, 0);
+      pon(new T.OctahedronGeometry(.05), 'gema', 0, .66, .15);
+    } else {
+      pon(torno([[0, .27], [.29, .27], [.18, .5], [.14, .84], [.22, .9], [.14, .94], [.19, 1.02], [.25, 1.14], [0, 1.14]]), 'marfil');
+      aro(.22, .9); aro(.26, 1.15, .07);
+      for (let i = 0; i < 6; i++) { const a = i / 6 * Math.PI * 2; pon(new T.BoxGeometry(.1, .11, .08).rotateY(a), 'oro', Math.sin(a) * .23, 1.23, Math.cos(a) * .23); }
+      pon(new T.SphereGeometry(.2, 12, 8).scale(1, .55, 1), 'gema', 0, 1.18, 0);
+      pon(new T.BoxGeometry(.07, .24, .07), 'oro', 0, 1.42, 0);
+      pon(new T.BoxGeometry(.2, .07, .07), 'oro', 0, 1.44, 0);
+      pon(new T.OctahedronGeometry(.055), 'gema', 0, .68, .17);
+    }
+    return partes;
+  }
   function crearHojaBasica() {
     const C = 128, W = C * 6, H = C * 2, rt = new T.WebGLRenderTarget(W, H);
     rt.texture.colorSpace = T.SRGBColorSpace;
     const esc = new T.Scene();
-    esc.add(new T.HemisphereLight(0xffffff, 0x39415a, 1.05));
-    const luz = new T.DirectionalLight(0xfff1dc, 1.5); luz.position.set(-3, 5, 6); esc.add(luz);
+    esc.add(new T.HemisphereLight(0xffffff, 0x4a4f68, 1.0));
+    const luz = new T.DirectionalLight(0xfff1dc, 1.7); luz.position.set(-4, 6, 6); esc.add(luz);
     const cam = new T.OrthographicCamera(-TAM_SPRITE / 2, TAM_SPRITE / 2, TAM_SPRITE * (1 - APOYO), -TAM_SPRITE * APOYO, 0.1, 30);
     cam.position.set(0, 0, 10); cam.lookAt(0, 0, 0);
-    const tonos = [new T.MeshToonMaterial({ gradientMap: mats.jugador.gradientMap, color: '#efe3c8' }), new T.MeshToonMaterial({ gradientMap: mats.jugador.gradientMap, color: '#3d4558' })];
-    rt.viewport.set(0, 0, W, H); rt.scissorTest = false;
+    const tono = c => new T.MeshToonMaterial({ gradientMap: mats.jugador.gradientMap, color: c });
+    const bandos = [{ marfil: tono('#f3ead6'), oro: tono('#e0a93a'), gema: tono('#3d9cf0'), hueco: new T.MeshBasicMaterial({ color: '#23202c' }) },
+      { marfil: tono('#4a506e'), oro: tono('#c9933a'), gema: tono('#40e0d0'), hueco: new T.MeshBasicMaterial({ color: '#0c0d14' }) }];
+    const porPixel = TAM_SPRITE / C;
     renderer.setRenderTarget(rt); renderer.setClearColor(0x000000, 0); renderer.clear();
     for (const fila of [0, 1]) for (const tipo of [1, 2, 3, 4, 5, 6]) {
-      const g = new T.Group();
-      geos[tipo].forEach(geo => conContorno(g, geo, tonos[fila]));
-      g.rotation.x = 0.3;                                    // un poco inclinada hacia quien mira, para que se vea la base
-      if (tipo === M.N && fila === 1) g.rotation.y = Math.PI;
-      g.scale.setScalar(1.06);
-      esc.add(g);
+      const dentro = new T.Group(), fuera = new T.Group();
+      for (const [geo, mat] of modeloBasico(tipo)) dentro.add(new T.Mesh(geo, bandos[fila][mat]));
+      dentro.rotation.x = 0.32;                              // un poco inclinada hacia quien mira, para que se vea la peana
+      fuera.add(dentro); esc.add(fuera);
+      const caja = new T.Box3().setFromObject(fuera, true), tam = caja.getSize(new T.Vector3());
+      const sx = (MEDIDA[tipo][0] - 2) * porPixel / tam.x, sy = (MEDIDA[tipo][1] - 2) * porPixel / tam.y;      // menos el contorno, que se añade después
+      fuera.scale.set(sx, sy, sx);
+      fuera.position.set(-(caja.min.x + caja.max.x) / 2 * sx, -caja.min.y * sy + porPixel, 0);
       const x = COLUMNA[tipo] * C, y = fila === 0 ? C : 0;
       rt.viewport.set(x, y, C, C); rt.scissor.set(x, y, C, C); rt.scissorTest = true;
       renderer.setRenderTarget(rt);
       renderer.autoClear = false; renderer.render(esc, cam); renderer.autoClear = true;
-      esc.remove(g);
+      esc.remove(fuera);
     }
     const crudo = new Uint8Array(W * H * 4);
     renderer.readRenderTargetPixels(rt, 0, 0, W, H, crudo);
     renderer.setRenderTarget(null);
     const lienzo = document.createElement('canvas'); lienzo.width = W; lienzo.height = H;
-    const ctx = lienzo.getContext('2d'), img = ctx.createImageData(W, H);
-    for (let y = 0; y < H; y++) img.data.set(crudo.subarray((H - 1 - y) * W * 4, (H - y) * W * 4), y * W * 4);      // la textura viene de cabeza
+    const ctx = lienzo.getContext('2d'), img = ctx.createImageData(W, H), src = new Uint8ClampedArray(W * H * 4), sal = img.data;
+    for (let y = 0; y < H; y++) src.set(crudo.subarray((H - 1 - y) * W * 4, (H - y) * W * 4), y * W * 4);      // la textura viene de cabeza
+    /* como en el pixel art de los jefes: contorno casi negro de un pixel y una línea oscura donde cambia el material */
+    const lleno = i => src[i * 4 + 3] > 127;
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+      const i = y * W + x, q = i * 4, cx = x % C, cy = y % C;
+      if (lleno(i)) {
+        let f = 1;
+        for (const j of [cx < C - 1 ? i + 1 : -1, cy < C - 1 ? i + W : -1]) {
+          if (j < 0 || !lleno(j)) continue;
+          if (Math.abs(src[q] - src[j * 4]) + Math.abs(src[q + 1] - src[j * 4 + 1]) + Math.abs(src[q + 2] - src[j * 4 + 2]) > 150) f = .38;
+        }
+        sal[q] = src[q] * f; sal[q + 1] = src[q + 1] * f; sal[q + 2] = src[q + 2] * f; sal[q + 3] = 255;
+      } else if ((cx > 0 && lleno(i - 1)) || (cx < C - 1 && lleno(i + 1)) || (cy > 0 && lleno(i - W)) || (cy < C - 1 && lleno(i + W))) {
+        sal[q] = 16; sal[q + 1] = 14; sal[q + 2] = 24; sal[q + 3] = 255;
+      }
+    }
     ctx.putImageData(img, 0, 0);
     registrarHoja('basico', lienzo);
     rt.dispose();
@@ -473,7 +666,7 @@
     renderer.setClearColor(0x000000, 0);
     renderer.shadowMap.enabled = true;
     scene = new T.Scene();
-    camera = new T.PerspectiveCamera(36, 1, 0.1, 200);
+    camera = new T.PerspectiveCamera(22, 1, 0.1, 300);      // lente larga: las piezas de cerca y de lejos se ven casi del mismo tamaño
     rayo = new T.Raycaster();
 
     scene.add(new T.HemisphereLight(0xbcd2ff, 0x1a2238, 0.85));
@@ -514,27 +707,21 @@
     marco.position.y = -.2; marco.receiveShadow = true; marco.castShadow = true;
     scene.add(marco);
 
-    /* la mesa: tablones de madera pintados pixel a pixel */
-    const madera = texturaPixel(64, 32, (c, w) => {
-      const base = ['#4a3345', '#52394a', '#443040', '#4d3648'];
-      for (let f = 0; f < 4; f++) {
-        c.fillStyle = base[f]; c.fillRect(0, f * 8, w, 8);
-        c.fillStyle = '#2a1c2a'; c.fillRect(0, f * 8 + 7, w, 1);
-        const corte = (f * 23 + 9) % w;
-        c.fillRect(corte, f * 8, 1, 7);
-        for (let i = 0; i < 9; i++) {
-          const x = (i * 37 + f * 13) % w, y = f * 8 + 1 + (i * 5 + f) % 5, largo = 3 + (i * 7 + f) % 6;
-          c.fillStyle = i % 3 ? '#5d4354' : '#3b2838'; c.fillRect(x, y, largo, 1);
-        }
-        c.fillStyle = '#1c121c'; c.fillRect((corte + 2) % w, f * 8 + 2, 1, 1); c.fillRect((corte + w - 3) % w, f * 8 + 2, 1, 1);
-      }
-    }, 6, 10);
-    mats.mesa = toon({ map: madera });
-    const mesa = new T.Mesh(new T.PlaneGeometry(48, 40), mats.mesa);
-    mesa.rotation.x = -Math.PI / 2; mesa.position.set(0, -.37, 14.5); mesa.receiveShadow = true;
-    scene.add(mesa);
-    const canto = new T.Mesh(new T.BoxGeometry(48, .5, .3), toon({ color: '#241824' }));
-    canto.position.set(0, -.6, -5.55); scene.add(canto);
+    /* el suelo de la arena: cada jefe le pone su dibujo (ver ponerArena) */
+    mats.mesa = toon({ color: '#ffffff' });
+    suelo = new T.Mesh(new T.PlaneGeometry(48, 44), mats.mesa);
+    suelo.rotation.x = -Math.PI / 2; suelo.receiveShadow = true; scene.add(suelo);
+    cantoSuelo = new T.Mesh(new T.BoxGeometry(48, .5, .3), toon({ color: '#0e0a12' }));
+    scene.add(cantoSuelo);
+    ponerFondo(-5.5);
+    sombraJefe = new T.Mesh(geos.sombra, mats.sombra); sombraJefe.visible = false; scene.add(sombraJefe);
+    geos.calco = new T.PlaneGeometry(1, 1); geos.calco.rotateX(-Math.PI / 2);
+    /* cuatro tacos con una gema del color del jefe en las esquinas del marco */
+    mats.gema = new T.MeshBasicMaterial({ color: '#49d7e6' });
+    for (const lx of [-1, 1]) for (const lz of [-1, 1]) {
+      const taco = new T.Mesh(new T.BoxGeometry(.42, .2, .42), mats.filete); taco.position.set(lx * 4.34, -.02, lz * 4.34); scene.add(taco);
+      const gema = new T.Mesh(new T.OctahedronGeometry(.13), mats.gema); gema.position.set(lx * 4.34, .13, lz * 4.34); scene.add(gema);
+    }
 
     /* marcas sobre el tablero: se dibujan encima de todo, para que ninguna pieza las tape */
     const encima = extra => new T.MeshBasicMaterial(Object.assign({ transparent: true, depthTest: false, depthWrite: false }, extra));
@@ -557,7 +744,7 @@
   /* Coloca la cámara para que el tablero ocupe todo el alto disponible: su borde lejano queda bajo el retrato y el
      cercano deja abajo solo el sitio del aviso de turno. En un celular alto la vista queda casi desde arriba,
      así se ven bien todas las casillas. */
-  const BORDE = 4.55;
+  const BORDE = 4.55, Z_FONDO = -7;
   function encuadrar() {
     const r = $('escenario').getBoundingClientRect();
     if (!r.width || !r.height) return;
@@ -569,7 +756,7 @@
     const poner = (ang, d) => { camera.position.set(0, d * Math.sin(ang), d * Math.cos(ang)); camera.lookAt(0, 0, 0); camera.updateMatrixWorld(true); };
     const ndc = (x, y, z) => new T.Vector3(x, y, z).project(camera);
     const ajustarDistancia = ang => {                       // la distancia a la que el tablero llena el ancho
-      let a = 5, b = 90;
+      let a = 5, b = 160;
       for (let i = 0; i < 26; i++) { const d = (a + b) / 2; poner(ang, d); if (ndc(BORDE, 0, BORDE).x > 0.93) a = d; else b = d; }
     };
     let a = 0.6, b = 1.42;                                  // de 34 a 81 grados sobre la mesa
@@ -585,6 +772,7 @@
     camera.updateMatrixWorld(true);
     document.documentElement.style.setProperty('--piso', ((cerca - corrimiento) / lw * r.width + r.width * 0.025) + 'px');
     ajustarGarra();
+    colocarCuerpo();
   }
 
   function aplicarTema(j) {
@@ -592,10 +780,201 @@
     mats.clara.color.set(t.claro); mats.oscura.color.set(t.oscuro);
     mats.marco.color.set(t.marco); mats.filete.color.set(t.filete);
     mats.jugador.color.set(t.piezaJugador); mats.jefe.color.set(t.piezaJefe);
-    mats.mesa.color.set(t.mesa).multiplyScalar(2.2);
+    mats.gema.color.set(t.acento);
     const raiz = document.documentElement.style;
     raiz.setProperty('--acento', t.acento); raiz.setProperty('--calido', t.calido);
     luzCalida.color.set((j.ambiente && j.ambiente.luz3d) || '#ffa040');
+  }
+
+  /* =====================================================================
+     LA ARENA de cada jefe: el dibujo del suelo, lo que hay regado alrededor
+     del tablero y lo que flota en el aire. Todo pixel a pixel.
+     ===================================================================== */
+  function sembrar(n) { let s = (n >>> 0) || 1; return () => (s = (s * 1664525 + 1013904223) >>> 0) / 4294967296; }
+  const numero = texto => { let h = 7; for (const ch of texto) h = (h * 31 + ch.charCodeAt(0)) >>> 0; return h; };
+  const ARENA_BASE = { suelo: 'tablones', colores: ['#3a2c3c', '#1c141e', '#4c3c4e', '#c9933a'], cosas: [], clima: [] };
+
+  /* Dibujos del suelo en un cuadro de n x n que se repite. p = [base, sombra, luz, detalle]; al() da números al azar repetibles. */
+  const SUELOS = {
+    tablones(c, n, p, al) {
+      c.fillStyle = p[0]; c.fillRect(0, 0, n, n);
+      for (let f = 0; f < n / 8; f++) {
+        const y = f * 8, corte = Math.floor(al() * n);
+        if (al() < .5) { c.globalAlpha = .22; c.fillStyle = p[2]; c.fillRect(0, y, n, 7); c.globalAlpha = 1; }
+        c.fillStyle = p[1]; c.fillRect(0, y + 7, n, 1); c.fillRect(corte, y, 1, 7);
+        for (let i = 0; i < 7; i++) { c.fillStyle = al() < .6 ? p[2] : p[1]; c.fillRect(Math.floor(al() * n), y + 1 + Math.floor(al() * 5), 2 + Math.floor(al() * 6), 1); }
+        c.fillStyle = p[3]; c.fillRect((corte + 2) % n, y + 3, 1, 1); c.fillRect((corte + n - 2) % n, y + 3, 1, 1);      // clavos
+      }
+    },
+    arena(c, n, p, al) {
+      c.fillStyle = p[0]; c.fillRect(0, 0, n, n);
+      for (let i = 0; i < 90; i++) { c.fillStyle = i % 3 ? p[1] : p[2]; c.fillRect(Math.floor(al() * n), Math.floor(al() * n), 1, 1); }
+      for (let k = 0; k < 4; k++) {                                     // ondas que deja el viento (o la corriente)
+        const y0 = 6 + k * 16 + Math.floor(al() * 4), fase = al() * 6.28, amp = 2 + al() * 1.5;
+        for (let x = 0; x < n; x++) {
+          const y = Math.round(y0 + amp * Math.sin(x / n * Math.PI * 4 + fase));
+          c.fillStyle = p[2]; c.fillRect(x, (y + n) % n, 1, 1);
+          c.fillStyle = p[1]; c.fillRect(x, (y + 1 + n) % n, 1, 1);
+        }
+      }
+      for (let i = 0; i < 5; i++) { c.fillStyle = p[3]; c.fillRect(Math.floor(al() * n), Math.floor(al() * n), 1, 1); }
+    },
+    losas(c, n, p, al) {
+      c.fillStyle = p[1]; c.fillRect(0, 0, n, n);
+      const pinta = (x, y, w, h, col) => { x = (x + n) % n; c.fillStyle = col; c.fillRect(x, y, w, h); if (x + w > n) c.fillRect(0, y, x + w - n, h); };
+      for (let f = 0; f < 4; f++) for (let k = 0; k < 2; k++) {         // losas de 32 x 16, trabadas como ladrillos
+        const x = k * 32 + (f % 2) * 16, y = f * 16;
+        pinta(x + 1, y + 1, 30, 14, p[0]);
+        c.globalAlpha = .55; pinta(x + 1, y + 1, 30, 1, p[2]); pinta(x + 1, y + 2, 1, 13, p[2]); c.globalAlpha = 1;      // canto iluminado
+        for (let i = 0; i < 5; i++) pinta(x + 3 + Math.floor(al() * 25), y + 3 + Math.floor(al() * 10), 1 + Math.floor(al() * 3), 1, al() < .5 ? p[1] : p[2]);
+        if (al() < .45) pinta(x + 4 + Math.floor(al() * 22), y + 4 + Math.floor(al() * 8), 2, 2, p[3]);                   // musgo, brasa u oro entre las piedras
+      }
+    },
+    alfombra(c, n, p) {
+      c.fillStyle = p[0]; c.fillRect(0, 0, n, n);
+      for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
+        const d = Math.abs((x % 16) - 7.5) + Math.abs((y % 16) - 7.5);
+        const col = Math.abs(d - 7.5) < .6 ? p[1] : d < 1.2 ? p[3] : (d > 2.4 && d < 3.6) ? p[2] : null;
+        if (col) { c.fillStyle = col; c.fillRect(x, y, 1, 1); }
+      }
+    },
+    musgo(c, n, p, al) {
+      c.fillStyle = p[0]; c.fillRect(0, 0, n, n);
+      for (let i = 0; i < 14; i++) { const x = Math.floor(al() * n), y = Math.floor(al() * n), w = 3 + Math.floor(al() * 6); c.fillStyle = p[1]; c.fillRect(x, y, w, 2); c.fillRect(x + 1, y - 1, w - 2, 4); }
+      for (let i = 0; i < 46; i++) { const x = Math.floor(al() * n), y = Math.floor(al() * n); c.fillStyle = p[2]; c.fillRect(x, y, 1, 2); c.fillRect(x + 1, y - 1, 1, 1); c.fillRect(x - 1, y - 1, 1, 1); }      // matas de hierba
+      for (let i = 0; i < 6; i++) { c.fillStyle = p[3]; c.fillRect(Math.floor(al() * n), Math.floor(al() * n), 1, 1); }
+    },
+    placas(c, n, p, al) {
+      c.fillStyle = p[0]; c.fillRect(0, 0, n, n);
+      for (let f = 0; f < 2; f++) for (let k = 0; k < 2; k++) {         // planchas de metal remachadas
+        const x = k * 32, y = f * 32;
+        c.fillStyle = p[1]; c.fillRect(x, y + 31, 32, 1); c.fillRect(x + 31, y, 1, 32);
+        c.fillStyle = p[2]; c.fillRect(x, y, 31, 1); c.fillRect(x, y, 1, 31);
+        for (const [dx, dy] of [[3, 3], [27, 3], [3, 27], [27, 27]]) { c.fillStyle = p[3]; c.fillRect(x + dx, y + dy, 2, 2); c.fillStyle = p[1]; c.fillRect(x + dx + 1, y + dy + 2, 2, 1); }
+        for (let i = 0; i < 5; i++) { c.fillStyle = al() < .5 ? p[1] : p[2]; c.fillRect(x + 6 + Math.floor(al() * 18), y + 6 + Math.floor(al() * 20), 2 + Math.floor(al() * 5), 1); }
+      }
+    },
+    lodo(c, n, p, al) {
+      c.fillStyle = p[0]; c.fillRect(0, 0, n, n);
+      for (let i = 0; i < 9; i++) {
+        const x = Math.floor(al() * (n - 14)), y = Math.floor(al() * (n - 8)), w = 6 + Math.floor(al() * 8), h = 3 + Math.floor(al() * 3);
+        c.fillStyle = p[1]; c.fillRect(x + 1, y, w - 2, h); c.fillRect(x, y + 1, w, h - 2);
+        c.fillStyle = p[2]; c.fillRect(x + 2, y, Math.max(1, w - 6), 1);
+      }
+      for (let i = 0; i < 50; i++) { c.fillStyle = i % 2 ? p[1] : p[2]; c.fillRect(Math.floor(al() * n), Math.floor(al() * n), 1, 1); }
+      for (let i = 0; i < 4; i++) { c.fillStyle = p[3]; c.fillRect(Math.floor(al() * n), Math.floor(al() * n), 1, 1); }
+    }
+  };
+
+  /* Lo que hay regado por el suelo: dibujos de unos pocos pixeles vistos desde arriba. Cada uno dice, pixel por pixel,
+     qué color lleva (1 base, 2 sombra, 3 luz; 0 nada). El contorno oscuro se añade solo. */
+  const redondo = (n, fn) => (x, y) => { const c = (n - 1) / 2; return fn(Math.hypot(x - c, y - c), Math.atan2(y - c, x - c), x, y); };
+  const COSAS = {
+    moneda: { w: 8, h: 8, tam: .36, contorno: true, pinta: redondo(8, (r, a, x, y) => (r > 3.3 ? 0 : x + y <= 5 ? 3 : x + y >= 10 ? 2 : 1)) },
+    piedra: { w: 10, h: 10, tam: .5, contorno: true, pinta: redondo(10, (r, a, x, y) => (r > 3.6 + .7 * Math.sin(a * 3 + 1) ? 0 : y < 4 && x < 6 ? 3 : y > 5 || x > 7 ? 2 : 1)) },
+    hoja: { w: 9, h: 9, tam: .42, contorno: true, pinta: (x, y) => { const u = (x - y) / 1.414, v = (x + y - 8) / 1.414; return (u * u) / 21 + (v * v) / 3.4 > 1 ? 0 : Math.abs(v) < .5 ? 2 : v < 0 ? 3 : 1; } },
+    petalo: { w: 5, h: 5, tam: .24, contorno: false, pinta: redondo(5, (r, a, x, y) => (r > 2.3 ? 0 : x + y <= 2 ? 3 : x + y >= 6 ? 2 : 1)) },
+    pluma: { w: 14, h: 5, tam: .8, contorno: true, pinta: (x, y) => { const u = (x - 6.5) / 6.8, v = (y - 2) / 2.4; return u * u + v * v > 1 ? 0 : y === 2 ? 3 : x % 3 === 0 ? 2 : 1; } },
+    hueso: { w: 10, h: 5, tam: .55, contorno: true, pinta: (x, y) => (y === 2 && x >= 1 && x <= 8 ? 3 : (x <= 1 || x >= 8) && (y === 1 || y === 3) ? 1 : 0) },
+    engrane: { w: 14, h: 14, tam: .75, contorno: true, pinta: redondo(14, (r, a, x, y) => (r > 4.4 + (Math.cos(a * 8) > .1 ? 1.9 : 0) || r < 1.6 ? 0 : r < 2.8 ? 2 : r > 3.3 && x + y < 11 ? 3 : 1)) },
+    nenufar: { w: 12, h: 12, tam: .62, contorno: true, pinta: redondo(12, (r, a) => (r > 5.2 || (Math.abs(a - .6) < .32 && r > 1) ? 0 : r > 1.4 && Math.abs(Math.sin(a * 3 + .5)) < .16 ? 2 : a < -1 && a > -2.4 && r > 2.4 && r < 4 ? 3 : 1)) },
+    hongo: { w: 10, h: 10, tam: .44, contorno: true, pinta: redondo(10, (r, a, x, y) => (r > 4.2 ? 0 : [[3, 3], [6, 2], [5, 6], [2, 6], [7, 5]].some(m => m[0] === x && m[1] === y) ? 3 : x + y >= 12 ? 2 : 1)) },
+    concha: { w: 10, h: 9, tam: .46, contorno: true, pinta: (x, y) => { const dx = x - 4.5, dy = y - 8, r = Math.hypot(dx, dy), a = Math.atan2(-dy, dx); return r > 7.6 || a < .45 || a > 2.69 ? 0 : r < 1.6 ? 2 : Math.sin(a * 11) > .2 ? 1 : r > 5 ? 3 : 2; } },
+    estrella: { w: 12, h: 12, tam: .55, contorno: true, pinta: redondo(12, (r, a) => (r > 1.9 + 3.6 * Math.pow(Math.abs(Math.cos(2.5 * (a + Math.PI / 2))), 2.4) ? 0 : r < 1.3 ? 3 : r > 3.4 ? 2 : 1)) },
+    charco: { w: 20, h: 14, tam: 1.3, contorno: false, pinta: (x, y) => { const dx = (x - 9.5) / 9.5, dy = (y - 6.5) / 6.5, a = Math.atan2(dy, dx), r = Math.hypot(dx, dy) / (1 + .14 * Math.sin(a * 3 + 1) + .08 * Math.sin(a * 5)); return r > .95 ? 0 : r > .8 ? 1 : (y === 3 && x > 5 && x < 11) || (y === 4 && x > 3 && x < 6) ? 3 : 2; } },
+    grieta: { w: 24, h: 24, tam: 1.7, contorno: true, trazo: true, luz: true },
+    runa: { w: 15, h: 15, tam: .95, contorno: false, luz: true, pinta: redondo(15, (r, a, x, y) => ((r > 5.6 && r < 6.9) || (r < 4 && (x === 7 || y === 7 || x === y || x + y === 14)) ? 1 : 0)) }
+  };
+  const calcos = {};
+  function materialCosa(tipo, p, variante) {
+    const k = COSAS[tipo], clave = tipo + p.join('') + (k.trazo ? variante : '');
+    if (calcos[clave]) return calcos[clave];
+    const w = k.w, h = k.h, g = new Uint8Array(w * h);
+    if (k.trazo) {                                         // una grieta: tres ramas que salen del centro torciéndose
+      const al = sembrar(variante * 77 + 3);
+      for (let rama = 0; rama < 3; rama++) {
+        let x = w / 2, y = h / 2, ang = rama * 2.1 + al() * 1.2;
+        for (let i = 0; i < 12; i++) {
+          const xi = Math.round(x), yi = Math.round(y);
+          if (xi < 2 || yi < 2 || xi > w - 3 || yi > h - 3) break;
+          g[yi * w + xi] = 1; ang += (al() - .5) * 1.3; x += Math.cos(ang); y += Math.sin(ang);
+        }
+      }
+    } else for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) g[y * w + x] = k.pinta(x, y);
+    const en = (x, y) => x >= 0 && y >= 0 && x < w && y < h && g[y * w + x] > 0;
+    const tex = texturaPixel(w + 2, h + 2, c => {
+      const col = [null, p[0], p[1] || p[0], p[2] || p[0]];
+      for (let y = -1; y <= h; y++) for (let x = -1; x <= w; x++) {
+        if (en(x, y)) c.fillStyle = col[g[y * w + x]];
+        else if (k.contorno && (en(x - 1, y) || en(x + 1, y) || en(x, y - 1) || en(x, y + 1))) c.fillStyle = k.trazo ? p[1] : '#0b0c14';
+        else continue;
+        c.fillRect(x + 1, y + 1, 1, 1);
+      }
+    });
+    const mat = k.luz ? new T.MeshBasicMaterial({ map: tex, alphaTest: .5 }) : new T.MeshToonMaterial({ map: tex, gradientMap: mats.jugador.gradientMap, alphaTest: .5 });
+    return (calcos[clave] = mat);
+  }
+
+  const suelos = {};
+  let cosas = [];
+  function ponerArena(j) {
+    cosas.forEach(m => scene.remove(m)); cosas = [];
+    const a = j.arena || ARENA_BASE;
+    if (!suelos[j.id]) suelos[j.id] = texturaPixel(64, 64, c => SUELOS[a.suelo](c, 64, a.colores, sembrar(numero(j.id))), 12, 11);
+    mats.mesa.map = suelos[j.id]; mats.mesa.needsUpdate = true;
+    const al = sembrar(numero(j.id) + 5), botin = !!(j.ambiente && j.ambiente.botin);
+    for (const [tipo, n, p] of a.cosas || []) {
+      const k = COSAS[tipo];
+      for (let i = 0; i < n; i++) {
+        const tam = k.tam * (1.15 + al() * .4);
+        let x = 0, z = 0, libre = false;
+        for (let intento = 0; intento < 40 && !libre; intento++) {
+          x = (al() * 2 - 1) * 6.3; z = zFondo + .4 + al() * (9.6 - zFondo);
+          libre = !(Math.abs(x) < 4.72 + tam / 2 && Math.abs(z) < 4.72 + tam / 2)          // no encima del tablero
+            && !(Math.abs(x) < 1.8 && z < -4.7)                                             // ni a los pies del jefe
+            && !(Math.abs(x) < 2.7 && z > 4.7 && z < 7.3)                                   // ni bajo el aviso de turno y el botón del poder
+            && !(botin && Math.hypot(x - PILA.x, z - PILA.z - .4) < 1.9)                    // ni donde se apila el botín
+            && cosas.every(m => Math.hypot(m.position.x - x, m.position.z - z) > (tam + m.userData.tam) * .6);
+        }
+        if (!libre) continue;
+        const m = new T.Mesh(geos.calco, materialCosa(tipo, p, i % 4)), mayor = Math.max(k.w, k.h);
+        m.scale.set(tam * (k.w + 2) / mayor, 1, tam * (k.h + 2) / mayor);
+        m.rotation.y = al() * Math.PI * 2;
+        m.position.set(x, MESA_Y + .006 + cosas.length * .0005, z);
+        m.userData.tam = tam; m.receiveShadow = !k.luz;
+        scene.add(m); cosas.push(m);
+      }
+    }
+  }
+
+  /* Lo que flota en el aire de la arena: unas pocas partículas que cruzan todo el escenario, sin tapar el juego. */
+  function ponerClima(j) {
+    for (const cl of (j.arena && j.arena.clima) || []) {
+      const cols = cl.colores.map(terna), ps = [], vel = cl.vel || .4;
+      let antesT = 0;
+      const nueva = (W, H, donde) => {
+        const p = { x: Math.random() * W, y: Math.random() * H, s: Math.random() * 6.28, c: cols[Math.floor(Math.random() * cols.length)], v: azar(.7, 1.3) };
+        if (!donde) { if (cl.tipo === 'cae') p.y = -1; else if (cl.tipo === 'sube') p.y = H; else if (cl.tipo === 'viento') p.x = -1; }
+        return p;
+      };
+      agregarCapa((pix, t, W, H) => {
+        const pasos = Math.min(3, (t - antesT) * 9); antesT = t;                // unos 9 pasos por segundo
+        while (ps.length < cl.n) ps.push(nueva(W, H, true));
+        for (let i = 0; i < ps.length; i++) {
+          const p = ps[i];
+          if (cl.tipo === 'cae') { p.y += vel * p.v * pasos; p.x += Math.sin(t * 1.6 + p.s) * .35 * pasos; }
+          else if (cl.tipo === 'sube') { p.y -= vel * p.v * pasos; p.x += Math.sin(t * 2 + p.s) * .25 * pasos; }
+          else if (cl.tipo === 'viento') { p.x += vel * p.v * pasos; p.y += Math.sin(t * 2.2 + p.s) * .3 * pasos; }
+          else { p.x += Math.sin(t * .7 + p.s) * .12 * pasos; p.y += Math.cos(t * .5 + p.s * 2) * .1 * pasos; }
+          if (p.x < -2 || p.x > W + 2 || p.y < -2 || p.y > H + 2) { ps[i] = nueva(W, H, cl.tipo === 'flota'); continue; }
+          if (cl.tipo === 'flota' && Math.sin(t * 2.4 + p.s * 3) < -.2) continue;               // parpadea
+          const col = [p.c[0], p.c[1], p.c[2], 215], tenue = [p.c[0], p.c[1], p.c[2], 120];
+          pix(p.x, p.y, col);
+          if (cl.forma === 'hoja') pix(p.x + (Math.sin(t * 3 + p.s) > 0 ? 1 : -1), p.y - 1, col);
+          else if (cl.forma === 'burbuja') { pix(p.x + 1, p.y, tenue); pix(p.x, p.y + 1, tenue); }
+        }
+      });
+    }
   }
 
   /* ---------- el botín del Capitán: monedas que van y vienen según quién captura ---------- */
@@ -808,7 +1187,7 @@
 
   async function trampaConde(op) {
     if (!ret) { aplicar(op); return; }
-    const ini = op.mio ? miLado() : celdaRetrato(.5, .42), fin = celdaCasilla(op.sq, .9), b = bandada(6, [26, 10, 22], [255, 70, 80]);
+    const ini = op.mio ? miLado() : celdaJefe(.5, .42), fin = celdaCasilla(op.sq, .9), b = bandada(6, [26, 10, 22], [255, 70, 80]);
     await anim(700, k => { const e = suave(k); b.x = ini.x + (fin.x - ini.x) * e; b.y = ini.y + (fin.y - ini.y) * e - Math.sin(Math.PI * e) * 12; b.radio = 9 - 5 * e; });
     await anim(420, k => { b.radio = 4 - 2 * Math.sin(Math.PI * k); });
     aplicar(op);
@@ -823,7 +1202,7 @@
     const sobre = () => celdaDe(g.position.x, g.position.y + 1.7, g.position.z);
     let b = null;
     if (ret) {
-      const ini = celdaRetrato(.5, .3), fin = sobre();
+      const ini = celdaJefe(.5, .3), fin = sobre();
       b = bandada(4, [14, 12, 26], [255, 190, 60]);
       await anim(600, k => { const e = suave(k); b.x = ini.x + (fin.x - ini.x) * e; b.y = ini.y + (fin.y - ini.y) * e; b.radio = 9 - 6 * e; });
     }
@@ -896,7 +1275,7 @@
   async function trampaSirena(op) {
     let quitar = null;
     if (ret) {
-      const o = op.mio ? miLado() : celdaRetrato(.47, .52), d = celdaCasilla(op.de, .6), dist = Math.hypot(d.x - o.x, d.y - o.y), ang = Math.atan2(d.y - o.y, d.x - o.x);
+      const o = op.mio ? miLado() : celdaJefe(.47, .52), d = celdaCasilla(op.de, .6), dist = Math.hypot(d.x - o.x, d.y - o.y), ang = Math.atan2(d.y - o.y, d.x - o.x);
       quitar = agregarCapa((pix, t) => {
         for (let i = 0; i < 4; i++) {
           const r = ((t * 26 + i * dist / 4) % dist), col = r > dist * .7 ? [40, 120, 140] : r > dist * .35 ? [63, 216, 224] : [170, 250, 255];
@@ -1040,7 +1419,7 @@
     bloqueado = true; limpiarMarcas(); vetada = null;
     await animarJugada(m);
     if (id !== partida) return;
-    if (m.cap) { caidas.push(M.tipo(m.cap)); enojar(1500); if (hayBotin()) pagar(VALOR[M.tipo(m.cap)], id); }
+    if (m.cap) { caidas.push(M.tipo(m.cap)); enojar(1500); golpear(); if (hayBotin()) pagar(VALOR[M.tipo(m.cap)], id); }
     if (doble) {                           // la Bandada: esta era la jugada extra; sigues tú
       doble = false;
       st = M.mover(st, m); st.turn = 0; st.ep = -1;
@@ -1071,7 +1450,7 @@
         if (op) {
           decir(jefe.fraseTrampa(op), 3200);
           estado('¡Trampa!', true);
-          temblar(); enojar(1800);
+          temblar(); enojar(1800); embestir();
           await pausa(500);
           await TRAMPAS[op.tipo](op);
           if (id !== partida) return;
@@ -1121,6 +1500,9 @@
     aplicarTema(j);
     encuadrar();
     prepararBotin();
+    cargarCuerpo(j);
+    ponerArena(j);
+    ponerClima(j);
     if (!ret || ret.de !== j.id) cargarRetrato(j);
     const c = $('cartel');
     c.hidden = true; c.textContent = j.nombre; void c.offsetWidth; c.hidden = false;
@@ -1237,6 +1619,7 @@
     }
     if ($('juego').hidden) return;
     pintarRetrato(ahora);
+    pintarCuerpo(ahora);
     pintarGarra(ahora);
     renderer.render(scene, camera);
   }
@@ -1257,7 +1640,7 @@
       dar: (id, n) => { progreso[id] = n; guardar('reyes.progreso', progreso); }, equipar: (pz2, pd) => { equipo = { piezas: pz2, poder: pd }; guardar('reyes.equipo', equipo); },
       miCarga: n => { if (n !== undefined) { miCarga = n; pintarPoder(); } return miCarga; }, usarPoder, objetivos, tocar: tocarObjetivo, apuntando: () => !!apuntando,
       doble: () => doble, ciego: () => ciegoJefe, progreso: () => progreso, terminar,
-      sel: () => sel, casilla: (x, y) => casillaEn({ clientX: x, clientY: y }, () => false) };
+      hoja: id => hojas[id] && hojas[id]['6-0'].image, cuerpo: () => cuerpo, cosas: () => cosas.length, sel: () => sel, casilla: (x, y) => casillaEn({ clientX: x, clientY: y }, () => false) };
   }).catch(err => {
     console.error(err);
     $('cargando').textContent = 'No pude cargar el motor 3D. Hace falta conexión a internet. Revisa tu conexión y recarga la página.';
