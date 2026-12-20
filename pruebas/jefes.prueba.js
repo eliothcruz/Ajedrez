@@ -153,12 +153,45 @@ igual('premios: Fácil da piezas; Normal, además el poder', J.premio(1).piezas 
 
 /* ---- Datos de los jefes ---- */
 igual('todos tienen hoja de piezas', J.lista.every(j => fs.existsSync(path.join(__dirname, '..', j.piezas))), true);
-igual('los 10 jugables tienen poder robable', J.lista.filter(j => !j.pendiente).every(j => J.poderes[j.id]), true);
+igual('los 25 tienen poder robable', J.lista.every(j => J.poderes[j.id]), true);
 const jugables = J.lista.filter(j => !j.pendiente);
 igual('hay 25 jefes en total', J.lista.length, 25);
-igual('10 se pueden jugar', jugables.length, 10);
+igual('los 25 se pueden jugar', jugables.length, 25);
 igual('todos los retratos existen', J.lista.every(j => fs.existsSync(path.join(__dirname, '..', j.retrato))), true);
-igual('todo jugable tiene ambiente y frases', jugables.every(j => j.ambiente && j.ambiente.ondas.length && j.frases.entra && j.fraseTrampa), true);
+igual('todos tienen frases, arena y tema', jugables.every(j => j.frases.entra && j.frases.gana && j.frases.pierde && j.fraseTrampa && j.arena && j.tema.acento), true);
+igual('todos (menos el Capitán) tienen cuerpo completo', J.lista.every(j => j.id === 'capitan' || fs.existsSync(path.join(__dirname, '..', j.cuerpo))), true);
+const Fondos = require('../js/fondos.js');
+igual('todos (menos el Capitán) tienen fondo propio', J.lista.every(j => j.id === 'capitan' || Fondos.tiene(j.id)), true);
+
+/* ---- Los quince jefes nuevos: sus trampas y los poderes que les robas dejan siempre un tablero válido ---- */
+const medio = M.desdeFEN('r1bq1rk1/pp1n1pp1/2pbpn1p/3p4/2PP4/2N1PN2/PP2BPPP/R1BQ1RK1 b - - 0 9');
+const medioB = M.clonar(medio); medioB.turn = 0;
+const valido = n => M.rey(n, 0) >= 0 && M.rey(n, 1) >= 0 && !n.b.some((p, q) => M.tipo(p) === M.P && p !== M.OBST && ((q >> 3) === 0 || (q >> 3) === 7));
+for (const j of J.lista.slice(10)) {
+  const suyas = j.opciones ? j.opciones(medio, {}) : [];
+  if (j.opciones) igual(j.id + ': sus trampas no dejan tu rey en jaque ni rompen el tablero (' + suyas.length + ')', suyas.every(o => valido(o.estado) && reyASalvo(o.estado)), true);
+  const mias = J.misOpciones(j.id, medioB, {});
+  igual(j.id + ': tu poder no deja su rey en jaque ni rompe el tablero (' + mias.length + ')', mias.every(o => valido(o.estado) && reyNegroASalvo(o.estado) && Array.isArray(o.toca)), true);
+}
+igual('hielo: la pieza resbala hasta chocar', jefe('hielo').opciones(medio, {}).some(o => o.de === 21 && o.a === 37), true);
+igual('bufon: tu dama baja a torre', jefe('bufon').opciones(medio, {}).some(o => o.pieza === M.Q && o.nueva === M.R && o.estado.b[o.sq] === M.R), true);
+igual('volcan: deja lava con contador', jefe('volcan').opciones(medio, {}).every(o => o.estado.b[o.sq] === M.OBST && o.estado.stone[o.sq] === 3), true);
+igual('tejedora: atrapa dos turnos', jefe('tejedora').opciones(medio, {}).every(o => o.casillas.every(c => o.estado.stone[c] === 2)), true);
+igual('enjambre: avanzan varios peones a la vez', jefe('enjambre').opciones(medio, {})[0].pasos.length >= 2, true);
+igual('gigante: nada se cae del tablero', jefe('gigante').opciones(medio, {}).every(o => o.estado.b.filter(Boolean).length === medio.b.filter(Boolean).length), true);
+igual('alquimista: dos peones menos y una torre más', jefe('alquimista').opciones(medio, {}).every(o => o.estado.b.filter(p => p === (8 | M.P)).length === 6 && o.estado.b.filter(p => p === (8 | M.R)).length === 3), true);
+const hilo = J.decidirDespues(jefe('titiritero'), medioB, 9);
+igual('titiritero: te obliga a mover una pieza que sí puede moverse', !!hilo && M.legales(medioB).some(m => m.from === hilo.obliga.sq), true);
+const dados = J.decidirDespues(jefe('tahur'), medioB, 9);
+igual('tahur: los dados caen en una clase de pieza que sí puedes mover', !!dados && M.legales(medioB).some(m => M.tipo(m.piece) === dados.obliga.tipo), true);
+const rayo = J.decidir(jefe('tormenta'), medio, 0, {});
+igual('tormenta: apunta a tu dama', !!rayo && rayo.pieza === M.Q, true);
+igual('tormenta: no marca otra casilla si ya hay un rayo', J.decidir(jefe('tormenta'), medio, 0, { rayo: true }), null);
+const solo = J.jugada(medio, 3, null, m => M.tipo(m.piece) === M.N);
+igual('jugada con filtro: solo mueve lo que se le permite', M.tipo(solo.piece), M.N);
+igual('jugada con filtro imposible: juega normal', !!J.jugada(medio, 3, null, () => false), true);
+const imita = J.decidir(jefe('tramposo'), medio, 9, { caidas: [], antes: null, niebla: null });
+igual('gran tramposo: usa la trampa de otro jefe', !!imita && imita.tipo !== 'tramposo' && !!imita.imita, true);
 
 /* ---- Partidas cortas de máquina contra cada jefe: nada debe romperse ---- */
 for (const j of jugables) {
@@ -181,7 +214,7 @@ for (const j of jugables) {
       if (!M.legales(s).length) break;
       carga = Math.min(carga + 1, j.recarga);
       if (carga >= j.recarga) {
-        const o = J.decidir(j, s, espera, { caidas, antes: antesJ, niebla });
+        const o = j.despues ? null : J.decidir(j, s, espera, { caidas, antes: antesJ, niebla });
         if (o) {
           trampas++; carga = 0; espera = 0;
           if (o.tipo === 'arena') niebla = { zona: o.zona, turnos: o.turnos };
@@ -193,6 +226,7 @@ for (const j of jugables) {
       const mv = J.jugada(s, 2);
       if (!mv) break;
       s = M.mover(s, mv);
+      if (j.despues && carga >= j.recarga && M.legales(s).length) { const o = J.decidirDespues(j, s, espera); if (o) { trampas++; carga = 0; espera = 0; } else espera++; }
       if (M.rey(s, 0) < 0 || M.rey(s, 1) < 0) throw new Error('desapareció un rey');
       if (M.atacada(s, M.rey(s, 1), 0)) throw new Error('el jefe dejó a su rey en jaque');
       if (s.b.some((p, q) => p === M.OBST && !s.stone[q])) throw new Error('quedó una raíz sin contador');

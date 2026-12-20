@@ -18,6 +18,7 @@
   let sel = -1, movsSel = [];
   let niebla = null, caidas = [], antes = null, vetada = null;                 // estado de las trampas del jefe
   let miPoder = null, miCarga = 0, apuntando = null, doble = false, ciegoJefe = 0, antesJefe = null, caidasMias = [];   // y de tu poder
+  let obliga = null, soloJefe = null, rayos = [], lavas = new Set();          // hilos y dados (a ti y al jefe), rayos por caer, casillas de lava
   let agitacion = 0, enojoHasta = 0;
   const piezas = new Array(64).fill(null);
   const geos = {}, mats = {}, hojas = {};
@@ -463,6 +464,7 @@
     const brote = (r, h, giroZ, giroY, x, z) => { const g = new T.ConeGeometry(r, h, 6); g.translate(0, h / 2, 0); g.rotateZ(giroZ); g.rotateY(giroY); g.translate(x, 0, z); return g; };
     const monton = new T.SphereGeometry(.34, 7, 5); monton.scale(1.2, .35, 1.2); monton.translate(0, .06, 0);
     geos.raiz = [brote(.17, .85, .32, 0, -.12, .05), brote(.14, .66, -.5, 1, .15, -.1), brote(.12, .52, .45, 2.4, .02, .2), monton];
+    geos.lava = new T.CylinderGeometry(.43, .47, .07, 10); geos.lavaCentro = new T.CylinderGeometry(.24, .3, .11, 8);
     geos.moneda = new T.CylinderGeometry(.3, .3, .1, 10);
     geos.sombra = new T.CircleGeometry(.36, 12); geos.sombra.rotateX(-Math.PI / 2);
   }
@@ -607,7 +609,9 @@
   function crearPieza(code, sq) {
     const g = new T.Group();
     g.userData = { code, piedra: false, sq };
-    if (code === M.OBST) {
+    if (code === M.OBST && lavas.has(sq)) {
+      conContorno(g, geos.lava, mats.lava); g.add(new T.Mesh(geos.lavaCentro, mats.lavaClara));
+    } else if (code === M.OBST) {
       geos.raiz.forEach(geo => conContorno(g, geo, mats.raiz));
       g.rotation.y = (sq * 1.7) % 6.28;
     } else {
@@ -642,6 +646,7 @@
       const code = st.b[sq];
       let g = piezas[sq];
       if (g && g.userData.code !== code) { scene.remove(g); piezas[sq] = g = null; }
+      if (code !== M.OBST) lavas.delete(sq);
       if (code && !g) g = piezas[sq] = crearPieza(code, sq);
       if (g) {
         g.userData.sq = sq;
@@ -691,6 +696,7 @@
     mats.jugador = toon(); mats.jefe = toon(); mats.piedra = toon({ color: '#8d939c' });
     mats.clara = toon(); mats.oscura = toon(); mats.marco = toon(); mats.filete = toon();
     mats.raiz = toon({ color: '#6b4426' }); mats.oro = toon({ color: '#e8b23a' });
+    mats.lava = new T.MeshBasicMaterial({ color: '#e0541a' }); mats.lavaClara = new T.MeshBasicMaterial({ color: '#ffd060' });
     mats.sombra = new T.MeshBasicMaterial({ color: '#000000', transparent: true, opacity: .32, depthWrite: false });
     mats.contorno = new T.MeshBasicMaterial({ color: '#0a0c14', side: T.BackSide });
     mats.contorno.onBeforeCompile = s => {
@@ -1045,7 +1051,11 @@
   const mismaJugada = (a, b) => !!a && !!b && a.from === b.from && a.to === b.to;
   /* Con la Bandada, tu primera jugada no captura ni da jaque. */
   const sirveDePrimera = m => !m.cap && !m.promo && m.flag !== 2 && m.flag !== 3 && (n => !M.atacada(n, M.rey(n, 1), 0))(M.mover(st, m));
-  const jugadasDe = sq => M.legales(st).filter(m => m.from === sq && !mismaJugada(m, vetada) && (!doble || sirveDePrimera(m)));
+  /* Los hilos del Titiritero te dejan mover una sola pieza; los dados del Tahúr, una sola clase de pieza. */
+  const cumple = (m, o) => !o || (o.sq !== undefined ? m.from === o.sq : M.tipo(m.piece) === o.tipo);
+  const CON_ARTICULO = ['', 'un peón', 'un caballo', 'un alfil', 'una torre', 'tu dama', 'tu rey'];
+  const textoObliga = () => (obliga.sq !== undefined ? 'Los hilos solo te dejan mover esa pieza' : 'Los dados mandan: mueve ' + CON_ARTICULO[obliga.tipo]);
+  const jugadasDe = sq => M.legales(st).filter(m => m.from === sq && cumple(m, obliga) && !mismaJugada(m, vetada) && (!doble || sirveDePrimera(m)));
   function seleccionar(sq) {
     limpiarMarcas();
     const ms = jugadasDe(sq);
@@ -1091,9 +1101,10 @@
     const m = movsSel.find(x => x.to === sq);
     if (sel >= 0 && m) { jugar(m); return; }
     const p = st.b[sq];
-    if (p === M.OBST) { limpiarMarcas(); estado('Ahí hay raíces: no se pasa', true); return; }
+    if (p === M.OBST) { limpiarMarcas(); estado(lavas.has(sq) ? 'Ahí hay lava: no se pasa' : 'Ahí hay raíces: no se pasa', true); return; }
     if (p && M.color(p) === 0) {
-      if (st.stone[sq]) { limpiarMarcas(); estado('Es de piedra: ' + st.stone[sq] + ' turno(s) más', true); return; }
+      if (st.stone[sq]) { limpiarMarcas(); estado('No puede moverse: ' + st.stone[sq] + ' turno(s) más', true); return; }
+      if (obliga && !jugadasDe(sq).length) { limpiarMarcas(); estado(textoObliga(), true); return; }
       seleccionar(sq);
     } else limpiarMarcas();
   }
@@ -1296,8 +1307,164 @@
     if (quitar) quitar();
   }
 
+  /* ---------- los quince jefes siguientes ---------- */
+  const HIELO = [[230, 248, 255], [150, 215, 245], [80, 150, 210]], TIERRA = [[150, 116, 80], [100, 74, 48], [60, 44, 28]], FUEGO = [[255, 230, 130], [255, 122, 32], [150, 40, 20]],
+    TELA = [[245, 240, 244], [190, 180, 188], [120, 110, 120]], CHISPA = [[255, 240, 190], [255, 201, 74], [170, 110, 30]], VENENO = [[200, 255, 140], [120, 220, 70], [50, 120, 30]],
+    CONFETI = [[255, 90, 122], [224, 176, 64], [150, 90, 220]], ESPEJO = [[255, 255, 255], [224, 112, 255], [110, 90, 200]], RAYO = [[255, 255, 255], [190, 150, 255], [110, 80, 200]];
+  const chispas = (sq, n, colores, o) => { if (!ret) return; const c = celdaCasilla(sq, (o && o.alto) || .4); rafaga(c.x, c.y, n, colores, Object.assign({ vmin: .2, vmax: 1, vida: 8 }, o)); };
+  const llevar = (de, a) => { const g = piezas[de]; piezas[de] = null; piezas[a] = g; if (g) g.userData.sq = a; return g; };
+  const lejania = (a, b) => Math.max(Math.abs((a & 7) - (b & 7)), Math.abs((a >> 3) - (b >> 3)));
+
+  async function trampaHielo(op) {                    // la pieza resbala hasta chocar
+    chispas(op.de, 16, HIELO);
+    await deslizar(llevar(op.de, op.a), op.a, 320 + 70 * lejania(op.de, op.a), 0);
+    aplicar(op); chispas(op.a, 12, HIELO);
+  }
+  async function trampaBufon(op) {                    // la pieza se vuelve otra de menor rango
+    const v = piezas[op.sq]; piezas[op.sq] = null;
+    chispas(op.sq, 24, CONFETI, { vy: -.5, gravedad: .08 });
+    await desaparecer(v, 180); aplicar(op); await brotar(piezas[op.sq], 320);
+  }
+  async function trampaEspejista(op) {                // dos piezas cambian de lugar entre destellos
+    chispas(op.a, 14, ESPEJO); chispas(op.b, 14, ESPEJO);
+    await pausa(200);
+    const ga = piezas[op.a], gb = piezas[op.b];
+    piezas[op.a] = gb; piezas[op.b] = ga; ga.userData.sq = op.b; gb.userData.sq = op.a;
+    await Promise.all([deslizar(ga, op.b, 600, 1.4), deslizar(gb, op.a, 600, .3)]);
+    aplicar(op);
+  }
+  /* Titiritero y Tahúr: no cambian el tablero, te atan las manos (o al jefe, si el poder es tuyo) durante un turno. */
+  const PUNTOS = [[], [4], [0, 8], [0, 4, 8], [0, 2, 6, 8], [0, 2, 4, 6, 8], [0, 2, 3, 5, 6, 8]];
+  function dado(pix, cx, cy, n) {
+    for (let y = -4; y <= 4; y++) for (let x = -4; x <= 4; x++) pix(cx + x, cy + y, Math.abs(x) === 4 || Math.abs(y) === 4 ? [70, 50, 34] : [245, 238, 220]);
+    for (const i of PUNTOS[n]) pix(cx + ((i % 3) - 1) * 2, cy + (Math.floor(i / 3) - 1) * 2, [40, 20, 20]);
+  }
+  async function trampaObliga(op) {
+    if (op.mio) soloJefe = op.obliga; else obliga = op.obliga;
+    if (ret && op.tipo === 'tahur') {                 // el dado rueda y cae en el número de esa pieza (1 peón … 6 rey)
+      const c = celdaDe(0, 1, op.mio ? -1.5 : 1.5), d = { k: 0 };
+      const quitar = agregarCapa(pix => dado(pix, c.x + (1 - Math.min(1, d.k / .7)) * 18, c.y - Math.abs(Math.sin(d.k * 9)) * 8 * (1 - Math.min(1, d.k / .7)), d.k < .7 ? 1 + Math.floor(Math.random() * 6) : op.pieza));
+      await anim(1500, k => { d.k = k; });
+      quitar();
+    } else await pausa(750);
+  }
+  /* Mientras dure, se ve sobre el tablero: el hilo que baja hasta la pieza, o una flecha sobre las que sí puedes mover. */
+  function capaObliga(pix, t) {
+    for (const [o, color] of [[obliga, 0], [soloJefe, 1]]) {
+      if (!o || !st || terminado) continue;
+      for (let sq = 0; sq < 64; sq++) {
+        const p = st.b[sq];
+        if (!p || p === M.OBST || M.color(p) !== color || (o.sq !== undefined ? sq !== o.sq : M.tipo(p) !== o.tipo)) continue;
+        const c = celdaCasilla(sq, 1.5);
+        if (o.sq !== undefined) { for (let y = 0; y < c.y; y++) if ((y + Math.floor(t * 6)) % 7) pix(c.x + Math.round(Math.sin(y * .12 + t) * .6), y, [225, 50, 50, 235]); }
+        else { const sube = Math.round(Math.sin(t * 5 + sq)), oro = [255, 207, 74]; pix(c.x, c.y + sube, oro); pix(c.x - 1, c.y - 1 + sube, oro); pix(c.x + 1, c.y - 1 + sube, oro); pix(c.x, c.y - 1 + sube, oro); }
+      }
+    }
+  }
+  async function trampaTejedora(op) {                 // telaraña: esas piezas no se mueven dos turnos
+    for (const c of op.casillas) chispas(c, 16, TELA, { vmin: .1, vmax: .5, vida: 12 });
+    await pausa(220); aplicar(op); await pausa(380);
+  }
+  async function trampaVolcan(op) {                   // la lava se traga el peón y se queda ahí
+    const v = piezas[op.sq]; piezas[op.sq] = null; lavas.add(op.sq);
+    chispas(op.sq, 30, FUEGO, { vy: -.9, gravedad: .08, vida: 10 }); temblar();
+    await desaparecer(v, 240); aplicar(op); await brotar(piezas[op.sq], 300);
+    (op.mio ? caidas : caidasMias).push(M.P);
+    if (op.mio) golpear();
+  }
+  async function trampaDama(op) {                     // la pieza cruza a través de las demás, medio transparente
+    const m = op.mov, g = llevar(m.from, m.to), sp = g.userData.sprite;
+    chispas(m.from, 10, TELA, { vy: -.3 });
+    if (sp) sp.material.opacity = .66;
+    await deslizar(g, m.to, 760, 0);
+    if (sp) sp.material.opacity = 1;
+    aplicar(op); marcarUltima(m.from, m.to); chispas(m.to, 10, TELA, { vy: -.3 });
+  }
+  async function trampaTopo(op) {                     // el peón se hunde y sale por otro lado
+    const g = piezas[op.de], tierra = { vy: -.5, gravedad: .1, alto: .1 };
+    chispas(op.de, 18, TIERRA, tierra);
+    await anim(280, k => { g.position.y = -1.7 * k; });
+    llevar(op.de, op.a); g.position.set(px(op.a), -1.7, pz(op.a));
+    chispas(op.a, 18, TIERRA, tierra);
+    await anim(320, k => { g.position.y = -1.7 * (1 - k); });
+    aplicar(op);
+  }
+  async function trampaHojalata(op) { aplicar(op); chispas(op.sq, 18, CHISPA); await brotar(piezas[op.sq], 400); }
+  async function trampaTormenta(op) {                 // solo marca la casilla: el rayo cae un turno después
+    rayos.push({ sq: op.sq, mio: !!op.mio });
+    chispas(op.sq, 14, RAYO, { alto: 1.1 });
+    await pausa(650);
+  }
+  function capaRayos(pix, t) {                        // la casilla marcada chisporrotea
+    if (terminado) return;
+    for (const r of rayos) {
+      const c = celdaCasilla(r.sq, .15);
+      for (let i = 0; i < 8; i++) { const a = i / 8 * Math.PI * 2 + t * 2; if ((i + Math.floor(t * 9)) % 3) pix(c.x + Math.cos(a) * 3.4, c.y + Math.sin(a) * 2.2, i % 2 ? [255, 255, 255] : [190, 150, 255]); }
+    }
+  }
+  /* Los rayos pendientes caen al empezar el turno de quien los lanzó y destruyen lo que haya en la casilla.
+     Nunca a un rey, y tampoco si al quitar esa pieza quedara un rey en jaque fuera de su turno. */
+  async function caerRayos(mios, id) {
+    for (const r of rayos.filter(x => x.mio === mios)) {
+      rayos.splice(rayos.indexOf(r), 1);
+      const sq = r.sq, p = st.b[sq];
+      if (ret) {
+        const c = celdaCasilla(sq, .3), zig = [];
+        let x = c.x + azar(-8, 8);
+        for (let y = 0; y < c.y; y += 3) { zig.push([x, y]); x += azar(-3, 3) + (c.x - x) * .15; }
+        zig.push([c.x, c.y]);
+        const quitar = agregarCapa(pix => {
+          for (let i = 1; i < zig.length; i++) for (let k = 0; k <= 4; k++) {
+            const xx = zig[i - 1][0] + (zig[i][0] - zig[i - 1][0]) * k / 4, yy = zig[i - 1][1] + (zig[i][1] - zig[i - 1][1]) * k / 4;
+            pix(xx, yy, RAYO[0]); pix(xx + 1, yy, RAYO[1]);
+          }
+        });
+        temblar(); rafaga(c.x, c.y, 26, RAYO, { vmin: .4, vmax: 1.6, vida: 7 });
+        await pausa(280); quitar();
+      }
+      if (id !== partida) return;
+      if (p && p !== M.OBST && M.tipo(p) !== M.K) {
+        const n = M.clonar(st);
+        n.b[sq] = 0; n.stone[sq] = 0; n.ep = -1;
+        if (sq === 0) n.castle &= ~2; else if (sq === 7) n.castle &= ~1; else if (sq === 56) n.castle &= ~8; else if (sq === 63) n.castle &= ~4;
+        if (mios ? !M.atacada(n, M.rey(n, 1), 0) : !M.atacada(n, M.rey(n, 0), 1)) {
+          const v = piezas[sq]; piezas[sq] = null;
+          await desaparecer(v, 200);
+          st = n; sincronizar();
+          if (M.color(p) === 0) caidasMias.push(M.tipo(p)); else { caidas.push(M.tipo(p)); golpear(); }
+        } else decir('El rayo rebotó: esa pieza cubría a un rey.', 2400);
+      } else if (!mios) decir('¡Bah! Fallé.', 1600);
+      await pausa(220);
+      if (id !== partida) return;
+    }
+  }
+  async function trampaAlquimista(op) {               // dos peones se funden en una torre
+    for (const sq of op.quita) { const v = piezas[sq]; piezas[sq] = null; chispas(sq, 16, VENENO, { vy: -.5 }); desaparecer(v, 260); }
+    await pausa(330); aplicar(op); await brotar(piezas[op.en], 400);
+  }
+  async function trampaEnjambre(op) {                 // todos los peones dan un paso, en oleada
+    const gs = op.pasos.map(([de, a]) => [piezas[de], de, a]);
+    gs.forEach(([, de]) => { piezas[de] = null; });
+    gs.forEach(([g, , a]) => { piezas[a] = g; g.userData.sq = a; });
+    await Promise.all(gs.map(([g, , a], i) => pausa(i * 45).then(() => deslizar(g, a, 380, .35))));
+    aplicar(op);
+  }
+  async function trampaGigante(op) {                  // toda la fila se recorre una casilla
+    const gs = [];
+    for (let f = 0; f < 8; f++) { const sq = op.fila * 8 + f; if (piezas[sq]) gs.push([piezas[sq], sq]); }
+    gs.forEach(([, sq]) => { piezas[sq] = null; });
+    gs.forEach(([g, sq]) => { piezas[sq + op.dir] = g; g.userData.sq = sq + op.dir; });
+    lavas = new Set([...lavas].map(sq => ((sq >> 3) === op.fila ? sq + op.dir : sq)));
+    temblar();
+    await Promise.all(gs.map(([g, sq]) => deslizar(g, sq + op.dir, 540, 0)));
+    aplicar(op);
+  }
+
   const TRAMPAS = { capitan: trampaCapitan, arena: trampaArena, piedra: trampaPiedra, conde: trampaConde, cuervo: trampaCuervo,
-    bosque: trampaBosque, inframundo: trampaInframundo, relojero: trampaRelojero, bruja: trampaBruja, sirena: trampaSirena };
+    bosque: trampaBosque, inframundo: trampaInframundo, relojero: trampaRelojero, bruja: trampaBruja, sirena: trampaSirena,
+    hielo: trampaHielo, bufon: trampaBufon, espejista: trampaEspejista, titiritero: trampaObliga, tahur: trampaObliga, tejedora: trampaTejedora,
+    volcan: trampaVolcan, dama: trampaDama, topo: trampaTopo, hojalata: trampaHojalata, tormenta: trampaTormenta, alquimista: trampaAlquimista,
+    enjambre: trampaEnjambre, gigante: trampaGigante };
 
   /* =====================================================================
      TU PODER ROBADO: un botón bajo el tablero. Se carga con tus turnos; al usarlo eliges el objetivo.
@@ -1342,7 +1509,6 @@
   function usarPoder() {
     if (apuntando) { cancelarPoder(); return; }
     if (!poderListo()) return;
-    const meta = J.poderes[miPoder];
     limpiarMarcas();
     if (miPoder === 'cuervo') {
       if (!M.legales(st).some(sirveDePrimera)) { estado('Ahora no hay jugada extra posible', true); return; }
@@ -1355,11 +1521,19 @@
       if (!antesJefe || M.legales(antesJefe.st).length < 2) { estado('Ahora no hay nada que deshacer', true); return; }
       rebobinarJefe();
     } else {
-      const ops = J.misOpciones(miPoder, st, { caidasMias });
-      if (!ops.length) { estado(miPoder === 'inframundo' ? 'Aún no te han comido ninguna pieza' : 'Ahora no se puede usar', true); return; }
+      let cual = miPoder;
+      if (cual === 'tramposo') {                      // el Comodín: saca al azar el poder de otro jefe, de los que ahora sirvan
+        const mazo = Object.keys(J.poderes).filter(k => !['tramposo', 'arena', 'cuervo', 'relojero'].includes(k) && J.misOpciones(k, st, { caidasMias }).length);
+        if (!mazo.length) { estado('Ahora no se puede usar', true); return; }
+        cual = mazo[Math.floor(Math.random() * mazo.length)];
+        decir('Comodín: ' + J.poderes[cual].nombre + '. ' + J.poderes[cual].texto, 4200);
+      }
+      const ops = J.misOpciones(cual, st, { caidasMias });
+      if (!ops.length) { estado(cual === 'inframundo' ? 'Aún no te han comido ninguna pieza' : 'Ahora no se puede usar', true); return; }
+      if (ops.length === 1 && !ops[0].toca.length) { ejecutarPoder(ops[0]); return; }       // no hay nada que elegir
       apuntando = { ops, tocadas: [] };
       marcarObjetivos();
-      estado(meta.pide, true);
+      estado(J.poderes[cual].pide, true);
     }
   }
   /* Tu Rebobinar: se deshace la última jugada del jefe y tiene que elegir otra. */
@@ -1420,7 +1594,7 @@
 
   async function jugar(m) {
     const id = partida, previo = st;
-    bloqueado = true; limpiarMarcas(); vetada = null;
+    bloqueado = true; limpiarMarcas(); vetada = null; obliga = null;
     await animarJugada(m);
     if (id !== partida) return;
     if (m.cap) { caidas.push(M.tipo(m.cap)); enojar(1500); golpear(); if (hayBotin()) pagar(VALOR[M.tipo(m.cap)], id); }
@@ -1446,11 +1620,14 @@
     estado('Piensa tu rival…');
     await pausa(380);
     if (id !== partida) return;
+    await caerRayos(false, id);                      // su rayo, si dejó uno marcado
+    if (id !== partida) return;
+    if (revisarFin()) return;
     if (!rehacer) {
       carga = Math.min(carga + 1, recarga());
       actualizarAviso();
-      if (carga >= recarga()) {
-        const op = J.decidir(jefe, st, espera, { caidas, antes, niebla });
+      if (carga >= recarga() && !jefe.despues) {
+        const op = J.decidir(jefe, st, espera, { caidas, antes, niebla, rayo: rayos.some(r => !r.mio) });
         if (op) {
           decir(jefe.fraseTrampa(op), 3200);
           estado('¡Trampa!', true);
@@ -1472,7 +1649,12 @@
     }
     const aCiegas = ciegoJefe > 0 && !rehacer;
     if (aCiegas) ciegoJefe--;
-    const mov = J.jugada(st, aCiegas ? 0 : nivel, rehacer);
+    /* lo que le ata las manos: tus Hilos o tus Dados; y si le marcaste una pieza valiosa con tu Rayo, suele quitarla de ahí */
+    let filtro = null;
+    const amenazada = rayos.find(r => r.mio && st.b[r.sq] > 8 && M.VAL[M.tipo(st.b[r.sq])] >= 300);
+    if (soloJefe) { const o = soloJefe; filtro = m => cumple(m, o); soloJefe = null; }
+    else if (amenazada && Math.random() < [0.2, 0.5, 0.85, 1, 1][nivel]) filtro = m => m.from === amenazada.sq;
+    const mov = J.jugada(st, aCiegas ? 0 : nivel, rehacer, filtro);
     if (!mov) { revisarFin(); return; }
     const previo = st;
     await animarJugada(mov);
@@ -1481,10 +1663,27 @@
     st = J.pasarTurno(M.mover(st, mov), 1);
     antesJefe = { st: previo, m: mov };
     sincronizar();
+    await caerRayos(true, id);                       // tu rayo, si dejaste uno marcado
+    if (id !== partida) return;
     if (revisarFin()) return;
+    /* el Titiritero y el Tahúr hacen su trampa después de mover: te atan las manos para tu turno */
+    if (!rehacer && jefe.despues && carga >= recarga()) {
+      const op = J.decidirDespues(jefe, st, espera);
+      if (op) {
+        decir(jefe.fraseTrampa(op), 3200);
+        estado('¡Trampa!', true);
+        temblar(); enojar(1800); embestir();
+        await pausa(400);
+        await TRAMPAS[op.tipo](op);
+        if (id !== partida) return;
+        carga = 0; espera = 0; actualizarAviso();
+      } else espera++;
+    }
+    if (obliga && !M.legales(st).some(m => cumple(m, obliga))) obliga = null;      // no hay forma de cumplir: queda sin efecto
     if (miPoder) miCarga = Math.min(miCarga + 1, miRecarga());
     bloqueado = false;
     if (M.enJaque(st)) { estado('¡Jaque! Te toca mover', true); decir(jefe.frases.jaque, 1800); enojar(900); }
+    else if (obliga) estado(textoObliga(), true);
     else estado('Te toca mover');
   }
 
@@ -1494,6 +1693,7 @@
     jefe = j; st = M.nuevo(); carga = 0; espera = 0; terminado = false; caidas = []; antes = null; vetada = null; agitacion = 0; enojoHasta = 0;
     miPoder = equipo.poder && tengoPoder(equipo.poder) ? equipo.poder : null;
     miCarga = 0; apuntando = null; doble = false; ciegoJefe = 0; antesJefe = null; caidasMias = [];
+    obliga = null; soloJefe = null; rayos = []; lavas = new Set();
     if (equipo.piezas && !tengoPiezas(equipo.piezas)) equipo.piezas = null;
     anims.length = 0; capas.length = 0; bloqueado = true;
     for (let i = 0; i < 64; i++) if (piezas[i]) { scene.remove(piezas[i]); piezas[i] = null; }
@@ -1507,6 +1707,7 @@
     cargarCuerpo(j);
     ponerArena(j);
     ponerClima(j);
+    agregarCapa(capaObliga); agregarCapa(capaRayos);
     if (!ret || ret.de !== j.id) cargarRetrato(j);
     const c = $('cartel');
     c.hidden = true; c.textContent = j.nombre; void c.offsetWidth; c.hidden = false;
@@ -1644,7 +1845,7 @@
       dar: (id, n) => { progreso[id] = n; guardar('reyes.progreso', progreso); }, equipar: (pz2, pd) => { equipo = { piezas: pz2, poder: pd }; guardar('reyes.equipo', equipo); },
       miCarga: n => { if (n !== undefined) { miCarga = n; pintarPoder(); } return miCarga; }, usarPoder, objetivos, tocar: tocarObjetivo, apuntando: () => !!apuntando,
       doble: () => doble, ciego: () => ciegoJefe, progreso: () => progreso, terminar,
-      hoja: id => hojas[id] && hojas[id]['6-0'].image, cuerpo: () => cuerpo, cosas: () => cosas.length, sel: () => sel, casilla: (x, y) => casillaEn({ clientX: x, clientY: y }, () => false) };
+      hoja: id => hojas[id] && hojas[id]['6-0'].image, obliga: () => obliga, soloJefe: () => soloJefe, poner: fen => { st = M.desdeFEN(fen); sincronizar(); }, rayos: () => rayos.length, lavas: () => lavas.size, poder: id => { miPoder = id; miCarga = 99; pintarPoder(); }, cuerpo: () => cuerpo, cosas: () => cosas.length, sel: () => sel, casilla: (x, y) => casillaEn({ clientX: x, clientY: y }, () => false) };
   }).catch(err => {
     console.error(err);
     $('cargando').textContent = 'No pude cargar el motor 3D. Hace falta conexión a internet. Revisa tu conexión y recarga la página.';

@@ -25,7 +25,29 @@ Se juega en: https://eliothcruz.github.io/Ajedrez/
 | Bruja del Pantano | Intercambia dos piezas tuyas |
 | La Sirena | Su canto arrastra una pieza tuya hacia ella |
 
-Los otros quince ya tienen retrato y piezas, y aparecen como "Próximamente".
+Los otros quince también se pueden jugar:
+
+| Jefe | Su trampa | El poder que le robas |
+|---|---|---|
+| Reina de Hielo | Hiela el tablero: una pieza tuya resbala en línea recta hasta chocar. | Ventisca: Una pieza suya resbala en línea recta hasta chocar. |
+| El Bufón | Le pone su gorro a una pieza tuya, que baja de rango: dama, torre, alfil, caballo, peón. | Burla: Una pieza suya baja de rango: dama, torre, alfil, caballo, peón. |
+| El Espejista | Cambia de lugar dos piezas suyas: la que ibas a comerte era un reflejo. | Reflejo: Intercambia de lugar dos piezas tuyas. |
+| El Titiritero | Te cuelga sus hilos: él elige qué pieza tuya mueves; tú solo eliges adónde. | Hilos: En su turno solo puede mover la pieza que tú elijas. |
+| La Tejedora | Envuelve en telaraña una pieza tuya y a sus vecinas de al lado: dos turnos sin moverse. | Telaraña: Atrapa una pieza suya y a sus vecinas de al lado durante 2 turnos. |
+| Señor del Volcán | La lava se traga un peón tuyo y deja esa casilla ardiendo tres turnos. | Lava: La lava se traga un peón suyo y cierra esa casilla 3 turnos. |
+| La Dama Blanca | Una pieza suya atraviesa lo que tenga delante, como un fantasma, sin capturar. | Paso fantasma: Una torre, alfil o dama tuya atraviesa lo que tenga delante, sin capturar. |
+| Rey Topo | Un peón suyo se mete bajo tierra y sale por otra casilla de su misma fila. | Túnel: Un peón tuyo sale por otra casilla de su misma fila. |
+| El Tahúr | Tira sus dados cargados: este turno solo puedes mover la clase de pieza que salga. | Dados cargados: En su turno solo puede mover la clase de pieza que peor le venga. |
+| General de Hojalata | Le da cuerda a un soldado nuevo: aparece un peón suyo en su segunda fila. | Refuerzo: Aparece un peón tuyo en tu segunda fila. |
+| Señor de la Tormenta | Marca una casilla: en su siguiente turno cae un rayo y destruye lo que haya ahí. | Rayo: Marca una pieza suya: si sigue ahí en tu próximo turno, el rayo la destruye. |
+| El Alquimista | Funde dos peones suyos vecinos en una torre. | Transmutación: Funde dos peones tuyos vecinos en una torre. |
+| Reina del Enjambre | Todo su enjambre avanza: cada peón suyo que pueda da un paso. | Enjambre: Todos tus peones que puedan avanzan un paso. |
+| El Gigante | Empuja una fila entera una casilla hacia un lado. | Empujón: Empuja una fila entera una casilla hacia un lado. |
+| El Gran Tramposo | Usa las trampas de los demás jefes: cada vez saca tres al azar y elige la que más le conviene. | Comodín: Usa al azar el poder de otro jefe. |
+
+El Titiritero y el Tahúr hacen su trampa después de mover (te atan las manos para tu turno). El rayo del Señor de
+la Tormenta cae un turno después de marcar la casilla. Todas salen de un mismo molde (`MOLDES`, en `js/jefes.js`),
+que sirve igual para la trampa del jefe y para el poder que le robas.
 
 ## La arena
 

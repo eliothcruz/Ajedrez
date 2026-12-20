@@ -1,4 +1,4 @@
-/* Jefes de Reyes Tramposos: quiénes son, qué retrato usan, cómo se mueve su retrato y cómo deciden su trampa.
+/* Jefes de Reyes Tramposos: los 25. Quiénes son, qué retrato usan, cómo deciden su trampa y qué poder les robas.
 
    Regla de diseño: la trampa no se usa al azar. El jefe prueba cada forma de usarla, calcula cómo queda la
    partida y solo la usa si le conviene de verdad (o si ya esperó demasiado con la trampa lista).
@@ -16,6 +16,7 @@
   const reyBlancoASalvo = n => !M.atacada(n, M.rey(n, 0), 1);     // ninguna trampa da jaque por sí sola
   const paciencia = (espera, normal, medio) => (espera >= 3 ? -Infinity : espera >= 1 ? medio : normal);
   const AMBAR = ['255,210,122', '240,138,44', '138,58,28'];
+  const reyNegroASalvoDe = n => !M.atacada(n, M.rey(n, 1), 0);
 
   /* ------------------------------------------------------------------ 1 */
   lista.push({
@@ -390,27 +391,328 @@
   });
 
   /* ------------------------------------------------------------------
-     Los otros quince: ya tienen retrato, falta programarles la trampa. */
-  const TEMA_BASE = { claro: '#9aa3ad', oscuro: '#2a3348', marco: '#0c0f18', filete: '#c9933a', piezaJugador: '#efe3c8', piezaJefe: '#5a2f44', mesa: '#221c24', acento: '#49d7e6', calido: '#e8a33d' };
-  [
-    ['hielo', 'Reina de Hielo', 'La que no perdona', 'Congela una zona: la pieza que entra resbala hasta chocar.', 'reina-hielo'],
-    ['bufon', 'El Bufón', 'La risa de la corte', 'Una pieza tuya se mueve como otra durante un turno.', 'bufon'],
-    ['espejista', 'El Espejista', 'El de las mil caras', 'Crea damas falsas; solo una es real.', 'espejista'],
-    ['titiritero', 'El Titiritero', 'El que mueve los hilos', 'Elige qué pieza tuya debes mover.', 'titiritero'],
-    ['tejedora', 'La Tejedora', 'La que hila destinos', 'Pone telarañas: la pieza que cae queda atrapada.', 'tejedora'],
-    ['volcan', 'Señor del Volcán', 'El titán de obsidiana', 'Una casilla se vuelve lava y se va extendiendo.', 'senor-volcan'],
-    ['dama', 'La Dama Blanca', 'La novia del cementerio', 'Sus piezas atraviesan a otras como fantasmas.', 'dama-blanca'],
-    ['topo', 'Rey Topo', 'El rey de abajo', 'Sus peones entran por un túnel y salen por otro.', 'rey-topo'],
-    ['tahur', 'El Tahúr', 'La mano de hueso', 'Los dados deciden qué pieza puedes mover.', 'tahur'],
-    ['hojalata', 'General de Hojalata', 'El juguete roto', 'Empieza con una fila extra de peones mecánicos.', 'general-hojalata'],
-    ['tormenta', 'Señor de la Tormenta', 'El dios del trueno', 'Un rayo destruye lo que haya en la casilla marcada.', 'senor-tormenta'],
-    ['alquimista', 'El Alquimista', 'El doctor de la peste', 'Funde dos de sus peones en una pieza mayor.', 'alquimista'],
-    ['enjambre', 'Reina del Enjambre', 'La madre del panal', 'Sus peones coronan dos filas antes.', 'reina-enjambre'],
-    ['gigante', 'El Gigante', 'El cíclope de la cordillera', 'Empuja una fila entera una casilla hacia un lado.', 'gigante'],
-    ['tramposo', 'El Gran Tramposo', 'El jefe final', 'Usa las trampas de todos los demás.', 'gran-tramposo']
-  ].forEach(([id, nombre, titulo, trampa, archivo]) => lista.push({ id, nombre, titulo, trampa, retrato: 'arte/' + archivo + '.png', pendiente: true, tema: TEMA_BASE }));
+     Los otros quince. Sus trampas (y el poder que les robas) salen de un mismo "molde": dado el tablero y quién
+     la usa (yo: 1 = el jefe, 0 = tú), cada molde da todas las formas de usarla: cómo queda el tablero (n), qué
+     casillas hay que tocar para elegirla (toca) y los datos para mostrarla (extra). */
+  const esDe = (p, c) => p > 0 && p !== M.OBST && M.color(p) === c;
+  const peonDe = c => (c << 3) | M.P;
+  function quitaEnroque(n, sq) { if (sq === 0) n.castle &= ~2; else if (sq === 7) n.castle &= ~1; else if (sq === 56) n.castle &= ~8; else if (sq === 63) n.castle &= ~4; }
+  function pasa(n, de, a) {                     // lleva una pieza de una casilla a otra vacía
+    const p = n.b[de];
+    n.b[a] = p; n.b[de] = 0; n.stone[a] = n.stone[de]; n.stone[de] = 0; n.ep = -1;
+    quitaEnroque(n, de); quitaEnroque(n, a);
+    if (M.tipo(p) === M.K) n.castle &= M.color(p) === 0 ? ~3 : ~12;
+  }
+  const BAJA = { 5: 4, 4: 3, 3: 2, 2: 1 };      // dama -> torre -> alfil -> caballo -> peón
+  const RECTAS = [[1, 0], [-1, 0], [0, 1], [0, -1]], DIAGONALES = [[1, 1], [1, -1], [-1, 1], [-1, -1]];
+  const MOLDES = {
+    /* Reina de Hielo: una pieza del rival resbala en línea recta hasta chocar */
+    hielo(st, yo) {
+      const out = [], b = st.b;
+      for (let sq = 0; sq < 64; sq++) {
+        const p = b[sq];
+        if (!esDe(p, 1 - yo) || M.tipo(p) === M.K || st.stone[sq]) continue;
+        for (const [df, dr] of (M.tipo(p) === M.P ? RECTAS.slice(0, 2) : RECTAS)) {      // los peones solo resbalan de lado
+          let f = sq & 7, r = sq >> 3;
+          while (f + df >= 0 && f + df < 8 && r + dr >= 0 && r + dr < 8 && !b[(r + dr) * 8 + f + df]) { f += df; r += dr; }
+          const a = r * 8 + f;
+          if (a === sq) continue;
+          const n = M.clonar(st); pasa(n, sq, a);
+          out.push({ n, toca: [sq, a], extra: { de: sq, a, pieza: M.tipo(p) } });
+        }
+      }
+      return out;
+    },
+    /* El Bufón: una pieza del rival baja de rango */
+    bufon(st, yo) {
+      const out = [];
+      for (let sq = 0; sq < 64; sq++) {
+        const p = st.b[sq], t = M.tipo(p), nuevo = BAJA[t];
+        if (!esDe(p, 1 - yo) || !nuevo || st.stone[sq]) continue;
+        if (nuevo === M.P && ((sq >> 3) === 0 || (sq >> 3) === 7)) continue;
+        const n = M.clonar(st);
+        n.b[sq] = (p & 8) | nuevo; n.ep = -1; quitaEnroque(n, sq);
+        out.push({ n, toca: [sq], extra: { sq, pieza: t, nueva: nuevo } });
+      }
+      return out;
+    },
+    /* El Espejista: dos piezas propias cambian de lugar */
+    espejista(st, yo) {
+      const out = [], b = st.b, mias = [];
+      for (let sq = 0; sq < 64; sq++) if (esDe(b[sq], yo) && M.tipo(b[sq]) !== M.K && !st.stone[sq]) mias.push(sq);
+      const filaMala = (p, sq) => M.tipo(p) === M.P && ((sq >> 3) === 0 || (sq >> 3) === 7);
+      for (let i = 0; i < mias.length; i++)
+        for (let j = i + 1; j < mias.length; j++) {
+          const x = mias[i], y = mias[j], px = b[x], py = b[y];
+          if (px === py || filaMala(px, y) || filaMala(py, x)) continue;
+          const n = M.clonar(st);
+          n.b[x] = py; n.b[y] = px; n.ep = -1; quitaEnroque(n, x); quitaEnroque(n, y);
+          out.push({ n, toca: [x, y], extra: { a: x, b: y } });
+          out.push({ n, toca: [y, x], extra: { a: x, b: y } });
+        }
+      return out;
+    },
+    /* La Tejedora: atrapa una pieza del rival y a sus vecinas de al lado, dos turnos */
+    tejedora(st, yo) {
+      const out = [], b = st.b, presa = sq => esDe(b[sq], 1 - yo) && M.tipo(b[sq]) !== M.K && !st.stone[sq];
+      for (let sq = 0; sq < 64; sq++) {
+        if (!presa(sq)) continue;
+        const cas = [sq];
+        if ((sq & 7) > 0 && presa(sq - 1)) cas.push(sq - 1);
+        if ((sq & 7) < 7 && presa(sq + 1)) cas.push(sq + 1);
+        const n = M.clonar(st);
+        for (const c of cas) n.stone[c] = 2;
+        out.push({ n, toca: [sq], extra: { sq, casillas: cas, quitaJaque: M.enJaque(st) && !M.enJaque(n) } });
+      }
+      return out;
+    },
+    /* Señor del Volcán: la lava se traga un peón del rival y cierra esa casilla tres turnos */
+    volcan(st, yo) {
+      const out = [];
+      for (let sq = 0; sq < 64; sq++) {
+        if (st.b[sq] !== peonDe(1 - yo) || st.stone[sq]) continue;
+        const n = M.clonar(st);
+        n.b[sq] = M.OBST; n.stone[sq] = 3; n.ep = -1;
+        out.push({ n, toca: [sq], extra: { sq } });
+      }
+      return out;
+    },
+    /* La Dama Blanca: una torre, alfil o dama propia atraviesa lo que tenga delante y se para en una casilla vacía */
+    dama(st, yo) {
+      const out = [], b = st.b;
+      for (let sq = 0; sq < 64; sq++) {
+        const p = b[sq], t = M.tipo(p);
+        if (!esDe(p, yo) || st.stone[sq] || (t !== M.R && t !== M.B && t !== M.Q)) continue;
+        for (const [df, dr] of (t === M.R ? RECTAS : t === M.B ? DIAGONALES : RECTAS.concat(DIAGONALES))) {
+          let f = (sq & 7) + df, r = (sq >> 3) + dr, cruzo = 0;
+          for (; f >= 0 && f < 8 && r >= 0 && r < 8; f += df, r += dr) {
+            const a = r * 8 + f;
+            if (b[a]) { cruzo++; continue; }
+            if (!cruzo) continue;
+            const n = M.clonar(st); pasa(n, sq, a);
+            out.push({ n, toca: [sq, a], extra: { mov: { from: sq, to: a }, pieza: t } });
+          }
+        }
+      }
+      return out;
+    },
+    /* Rey Topo: un peón propio se mete bajo tierra y sale por otra casilla de su misma fila */
+    topo(st, yo) {
+      const out = [];
+      for (let sq = 8; sq < 56; sq++) {
+        if (st.b[sq] !== peonDe(yo) || st.stone[sq]) continue;
+        for (let a = (sq >> 3) * 8; a < (sq >> 3) * 8 + 8; a++) {
+          if (st.b[a]) continue;
+          const n = M.clonar(st); pasa(n, sq, a);
+          out.push({ n, toca: [sq, a], extra: { de: sq, a } });
+        }
+      }
+      return out;
+    },
+    /* General de Hojalata: aparece un peón propio en su segunda fila */
+    hojalata(st, yo) {
+      const out = [];
+      if (st.b.filter(p => p === peonDe(yo)).length >= 8) return out;
+      for (let a = (yo === 1 ? 48 : 8), fin = a + 8; a < fin; a++) {
+        if (st.b[a]) continue;
+        const n = M.clonar(st);
+        n.b[a] = peonDe(yo); n.ep = -1;
+        out.push({ n, toca: [a], extra: { sq: a } });
+      }
+      return out;
+    },
+    /* El Alquimista: funde dos peones propios vecinos en una torre */
+    alquimista(st, yo) {
+      const out = [], mio = sq => st.b[sq] === peonDe(yo) && !st.stone[sq];
+      for (let x = 8; x < 56; x++) {
+        if (!mio(x)) continue;
+        for (const y of [(x & 7) < 7 ? x + 1 : -1, x + 8]) {
+          if (y < 0 || y > 55 || !mio(y)) continue;
+          for (const [quita, en] of [[x, y], [y, x]]) {
+            const n = M.clonar(st);
+            n.b[quita] = 0; n.b[en] = (yo << 3) | M.R; n.ep = -1;
+            out.push({ n, toca: [quita, en], extra: { quita: [x, y], en } });
+          }
+        }
+      }
+      return out;
+    },
+    /* Reina del Enjambre: todos los peones propios que puedan dan un paso */
+    enjambre(st, yo) {
+      const n = M.clonar(st), pasos = [], paso = yo === 1 ? -8 : 8;
+      for (let i = 0; i < 64; i++) {
+        const sq = yo === 1 ? i : 63 - i, a = sq + paso;         // empiezan los de adelante, para dejar sitio a los de atrás
+        if (n.b[sq] !== peonDe(yo) || n.stone[sq] || a < 0 || a > 63 || n.b[a]) continue;
+        n.b[a] = (a >> 3) === 0 || (a >> 3) === 7 ? (yo << 3) | M.Q : n.b[sq]; n.b[sq] = 0;
+        pasos.push([sq, a]);
+      }
+      n.ep = -1;
+      return pasos.length >= 2 ? [{ n, toca: [], extra: { pasos } }] : [];
+    },
+    /* El Gigante: empuja una fila entera una casilla hacia el lado que tenga la orilla libre */
+    gigante(st, yo) {
+      const out = [];
+      for (let r = 0; r < 8; r++)
+        for (const dir of [1, -1]) {
+          const orilla = r * 8 + (dir > 0 ? 7 : 0);
+          if (st.b[orilla]) continue;
+          let hay = 0;
+          const n = M.clonar(st);
+          for (let f = 0; f < 8; f++) {
+            const de = f - dir, sq = r * 8 + f;
+            n.b[sq] = de >= 0 && de < 8 ? st.b[r * 8 + de] : 0;
+            n.stone[sq] = de >= 0 && de < 8 ? st.stone[r * 8 + de] : 0;
+            if (n.b[sq]) hay++;
+          }
+          if (!hay) continue;
+          n.ep = -1;
+          if (r === 0) n.castle &= ~3;
+          if (r === 7) n.castle &= ~12;
+          out.push({ n, toca: [orilla], extra: { fila: r, dir } });
+        }
+      return out;
+    }
+  };
+  /* La trampa de un jefe sacada de su molde: no puede dejar en jaque a tu rey. */
+  const delMolde = id => st => MOLDES[id](st, 1).filter(o => reyBlancoASalvo(o.n)).map(o => Object.assign({ tipo: id, estado: o.n }, o.extra));
 
-  /* ---------- ¿Conviene usar la trampa ahora? ---------- */
+  /* Para el Titiritero y el Tahúr: lo mejor que puedes hacer con cada grupo de jugadas (por pieza o por clase de pieza).
+     Devuelve { libre, grupos: Map(clave -> valor) }, visto desde quien mueve. */
+  function porGrupos(st, clave) {
+    const grupos = new Map();
+    let libre = -Infinity;
+    for (const m of M.legales(st)) {
+      const v = -M.buscar(M.mover(st, m), 1).score, k = clave(m);
+      if (v > libre) libre = v;
+      if (!grupos.has(k) || v > grupos.get(k)) grupos.set(k, v);
+    }
+    return { libre, grupos };
+  }
+  function peorGrupo(st, clave) {
+    const { libre, grupos } = porGrupos(st, clave);
+    let peor = null;
+    for (const [k, v] of grupos) if (!peor || v < peor.v) peor = { k, v };
+    return peor && grupos.size > 1 ? { clave: peor.k, ganancia: libre - peor.v } : null;
+  }
+
+  const TEMAS = {
+    hielo: ['#cfe6f2', '#3a6a94', '#0c1826', '#8fd8f0', '#8fe4ff'], bufon: ['#d8c0c8', '#6a2a5a', '#160a18', '#e0b040', '#ff5a7a'],
+    espejista: ['#c0bce0', '#3c2c7a', '#0e0a20', '#b8c0e0', '#e070ff'], titiritero: ['#d0b8a8', '#6a2430', '#160a0c', '#c9933a', '#ff5040'],
+    tejedora: ['#c8b8c0', '#4a1830', '#12060e', '#b0a0a8', '#ff3a5a'], volcan: ['#c8a088', '#5a1c14', '#140806', '#ff8a30', '#ff7a20'],
+    dama: ['#d0d8e0', '#56687a', '#10161c', '#c8d4e0', '#bfe0ff'], topo: ['#c8ac80', '#5a3c22', '#160e08', '#e0b040', '#5ae08a'],
+    tahur: ['#c8c0a0', '#1e4a34', '#0a140e', '#d0a840', '#ffcf4a'], hojalata: ['#c8ccd0', '#7a2028', '#140a0c', '#d0a840', '#ffc94a'],
+    tormenta: ['#bcc4e0', '#34307a', '#0c0a20', '#d0b050', '#b48cff'], alquimista: ['#b8c8a0', '#2c4a30', '#0a140c', '#c9933a', '#8cff4a'],
+    enjambre: ['#e8cf80', '#7a4a10', '#160e04', '#ffb020', '#ffb020'], gigante: ['#c0b8a0', '#4a5a3a', '#12140c', '#b09060', '#ffd070'],
+    tramposo: ['#d8b8b0', '#6a141c', '#14060a', '#e0b040', '#ff3a4a']
+  };
+  const temaDe = id => { const t = TEMAS[id]; return { claro: t[0], oscuro: t[1], marco: t[2], filete: t[3], piezaJugador: '#efe3c8', piezaJefe: '#3a2f44', mesa: '#221c24', acento: t[4], calido: '#e8a33d' }; };
+  const nuevo = (id, nombre, titulo, archivo, recarga, trampa, frases, resto) =>
+    lista.push(Object.assign({ id, nombre, titulo, trampa, recarga, retrato: 'arte/' + archivo + '.png', tema: temaDe(id), frases }, MOLDES[id] ? { opciones: delMolde(id) } : {}, resto));
+
+  nuevo('hielo', 'Reina de Hielo', 'La que no perdona', 'reina-hielo', 5, 'Hiela el tablero: una pieza tuya resbala en línea recta hasta chocar.',
+    { entra: 'Pasa. Aquí todo se queda quieto… menos tú.', jaque: 'Jaque. Qué frío, ¿no?', gana: 'Una estatua más para mi jardín de hielo.', pierde: 'Me… estoy derritiendo.' },
+    { umbral: e => paciencia(e, 70, 20), fraseTrampa: op => 'Cuidado, ' + NOMBRE_PIEZA[op.pieza] + ': el hielo no perdona.' });
+
+  nuevo('bufon', 'El Bufón', 'La risa de la corte', 'bufon', 6, 'Le pone su gorro a una pieza tuya, que baja de rango: dama, torre, alfil, caballo, peón.',
+    { entra: '¡Pasen, pasen! Hoy el chiste eres tú.', jaque: 'Jaque. ¿No te ríes?', gana: '¡Y el público se muere de risa!', pierde: 'Ese… no me lo sabía.' },
+    { umbral: e => paciencia(e, 90, 30), fraseTrampa: op => 'Tu ' + NOMBRE_PIEZA[op.pieza] + ' hoy hace de ' + NOMBRE_PIEZA[op.nueva] + '. ¡Ja!' });
+
+  nuevo('espejista', 'El Espejista', 'El de las mil caras', 'espejista', 5, 'Cambia de lugar dos piezas suyas: la que ibas a comerte era un reflejo.',
+    { entra: '¿A cuál de mis caras le vas a ganar?', jaque: 'Jaque. Mírate la cara.', gana: 'Te quedarás del otro lado del espejo.', pierde: 'Me rompí… en mil pedazos.' },
+    { umbral: e => paciencia(e, 80, 25), fraseTrampa: () => 'Eso que ibas a comerte era un reflejo.' });
+
+  nuevo('titiritero', 'El Titiritero', 'El que mueve los hilos', 'titiritero', 6, 'Te cuelga sus hilos: él elige qué pieza tuya mueves; tú solo eliges adónde.',
+    { entra: 'Qué bonita marioneta me trajeron hoy.', jaque: 'Jaque. Baila.', gana: 'A la caja, con las demás.', pierde: 'Se me… enredaron los hilos.' },
+    { despues: true, umbral: e => paciencia(e, 80, 25),
+      decidirDespues(st, espera) {
+        const p = peorGrupo(st, m => m.from);
+        return p && p.ganancia >= this.umbral(espera) ? { tipo: 'titiritero', obliga: { sq: p.clave }, pieza: M.tipo(st.b[p.clave]), estado: st } : null;
+      },
+      fraseTrampa: op => 'Ahora baila tu ' + NOMBRE_PIEZA[op.pieza] + '. Yo jalo, tú obedeces.' });
+
+  nuevo('tejedora', 'La Tejedora', 'La que hila destinos', 'tejedora', 6, 'Envuelve en telaraña una pieza tuya y a sus vecinas de al lado: dos turnos sin moverse.',
+    { entra: 'Acércate. Mi tela ya te estaba esperando.', jaque: 'Jaque. No te muevas tanto.', gana: 'Qué bien envuelto quedaste.', pierde: 'Se soltó… el último hilo.' },
+    { umbral: e => (e >= 4 ? -Infinity : e >= 2 ? 15 : 70), bono: op => (op.quitaJaque ? 120 : 0),
+      fraseTrampa: op => (op.casillas.length > 1 ? 'Cayeron ' + op.casillas.length + ' en mi tela. Dos turnos quietas.' : 'Cayó en mi tela. Dos turnos quieta.') });
+
+  nuevo('volcan', 'Señor del Volcán', 'El titán de obsidiana', 'senor-volcan', 7, 'La lava se traga un peón tuyo y deja esa casilla ardiendo tres turnos.',
+    { entra: 'Pisas mi montaña. Ella decide si sales.', jaque: 'Jaque. ¿Sientes el calor?', gana: 'Solo quedan cenizas.', pierde: 'Me… apagaron.' },
+    { umbral: e => paciencia(e, 110, 60), fraseTrampa: () => 'Tu peón pisó donde no debía.' });
+
+  nuevo('dama', 'La Dama Blanca', 'La novia del cementerio', 'dama-blanca', 5, 'Una pieza suya atraviesa lo que tenga delante, como un fantasma, sin capturar.',
+    { entra: 'Llegas tarde a la boda. Ya nadie respira.', jaque: 'Jaque. ¿Me acompañas?', gana: 'Hasta que la muerte nos una.', pierde: 'Por fin… puedo descansar.' },
+    { umbral: e => paciencia(e, 70, 20), fraseTrampa: () => 'Las paredes son para los vivos.' });
+
+  nuevo('topo', 'Rey Topo', 'El rey de abajo', 'rey-topo', 5, 'Un peón suyo se mete bajo tierra y sale por otra casilla de su misma fila.',
+    { entra: 'Arriba mandas tú. Aquí abajo, yo.', jaque: 'Jaque. Ni lo viste salir.', gana: 'Otro tesoro para mi madriguera.', pierde: 'Se me… derrumbó el túnel.' },
+    { umbral: e => paciencia(e, 60, 15), fraseTrampa: () => 'Mis túneles llegan a todas partes.' });
+
+  nuevo('tahur', 'El Tahúr', 'La mano de hueso', 'tahur', 6, 'Tira sus dados cargados: este turno solo puedes mover la clase de pieza que salga.',
+    { entra: 'Siéntate. La casa invita… y la casa gana.', jaque: 'Jaque. ¿Doblas la apuesta?', gana: 'La casa siempre gana.', pierde: 'Me… vieron la carta en la manga.' },
+    { despues: true, umbral: e => paciencia(e, 80, 25),
+      decidirDespues(st, espera) {
+        const p = peorGrupo(st, m => M.tipo(m.piece));
+        return p && p.ganancia >= this.umbral(espera) ? { tipo: 'tahur', obliga: { tipo: p.clave }, pieza: p.clave, estado: st } : null;
+      },
+      fraseTrampa: op => 'Los dados dicen ' + NOMBRE_PIEZA[op.pieza] + '. Qué suerte la mía.' });
+
+  nuevo('hojalata', 'General de Hojalata', 'El juguete roto', 'general-hojalata', 6, 'Le da cuerda a un soldado nuevo: aparece un peón suyo en su segunda fila.',
+    { entra: '¡Firmes! Aquí nadie rompe filas.', jaque: 'Jaque. ¡Ríndase, soldado!', gana: 'Victoria. De vuelta a la caja.', pierde: 'Se me… acabó la cuerda.' },
+    { umbral: e => paciencia(e, 110, 60), fraseTrampa: () => '¡Refuerzos! A mí nunca se me acaban los soldados.' });
+
+  nuevo('tormenta', 'Señor de la Tormenta', 'El dios del trueno', 'senor-tormenta', 6, 'Marca una casilla: en su siguiente turno cae un rayo y destruye lo que haya ahí.',
+    { entra: 'Subiste muy alto, mortal. Aquí caen rayos.', jaque: 'Jaque. ¿Oíste el trueno?', gana: 'Así cae el que desafía al cielo.', pierde: 'El cielo… se despejó.' },
+    { /* No cambia el tablero todavía: amenaza. Apunta a tu pieza más valiosa, y de esas a la que menos puede huir. */
+      decidirPropio(st, espera, ctx) {
+        if (ctx.rayo) return null;
+        const blancas = M.clonar(st); blancas.turn = 0;
+        const huidas = new Map();
+        if (reyNegroASalvoDe(blancas)) for (const m of M.legales(blancas)) huidas.set(m.from, (huidas.get(m.from) || 0) + 1);
+        let mejor = null;
+        for (let sq = 0; sq < 64; sq++) {
+          const p = st.b[sq];
+          if (!esDe(p, 0) || M.tipo(p) === M.K) continue;
+          const v = M.VAL[M.tipo(p)] * 10 - (huidas.get(sq) || 0);
+          if (!mejor || v > mejor.v) mejor = { sq, v, pieza: M.tipo(p) };
+        }
+        return mejor ? { tipo: 'tormenta', sq: mejor.sq, pieza: mejor.pieza, estado: st } : null;
+      },
+      fraseTrampa: op => 'Tu ' + NOMBRE_PIEZA[op.pieza] + ' tiene un turno para correr.' });
+
+  nuevo('alquimista', 'El Alquimista', 'El doctor de la peste', 'alquimista', 7, 'Funde dos peones suyos vecinos en una torre.',
+    { entra: 'No te asustes. Solo es un experimento.', jaque: 'Jaque. Respira hondo.', gana: 'El experimento fue un éxito.', pierde: 'La fórmula… estaba mal.' },
+    { umbral: e => paciencia(e, 150, 60), fraseTrampa: () => 'Dos peones de plomo… y una torre de oro.' });
+
+  nuevo('enjambre', 'Reina del Enjambre', 'La madre del panal', 'reina-enjambre', 6, 'Todo su enjambre avanza: cada peón suyo que pueda da un paso.',
+    { entra: 'Mis hijas tienen hambre. Qué bueno que viniste.', jaque: 'Jaque. ¿Oyes el zumbido?', gana: 'El panal siempre crece.', pierde: 'Sin reina… no hay panal.' },
+    { umbral: e => paciencia(e, 40, 0), fraseTrampa: () => '¡Adelante, hijas mías! Todas a una.' });
+
+  nuevo('gigante', 'El Gigante', 'El cíclope de la cordillera', 'gigante', 6, 'Empuja una fila entera una casilla hacia un lado.',
+    { entra: 'Qué tablero tan chiquito. Qué rival tan chiquito.', jaque: 'Jaque. No te muevas, que te piso.', gana: 'Ni sentí cuando te aplasté.', pierde: 'El… más chiquito me tumbó.' },
+    { umbral: e => paciencia(e, 80, 25), fraseTrampa: () => 'Estorbaban. Las recorrí tantito.' });
+
+  nuevo('tramposo', 'El Gran Tramposo', 'El jefe final', 'gran-tramposo', 5, 'Usa las trampas de los demás jefes: cada vez saca tres al azar y elige la que más le conviene.',
+    { entra: 'Les enseñé a todos a hacer trampa. A ti, no.', jaque: 'Jaque. ¿Con cuál de todas te gano?', gana: 'Nadie le gana al que inventó las trampas.', pierde: 'Aprendiste… demasiado bien.' },
+    { /* Saca tres jefes al azar y usa, de todas sus trampas, la que mejor le deja la partida. */
+      decidirPropio(st, espera, ctx) {
+        const mazo = lista.filter(j => j.opciones && j.id !== 'tramposo');
+        for (let i = mazo.length - 1; i > 0; i--) { const k = Math.floor(Math.random() * (i + 1)); [mazo[i], mazo[k]] = [mazo[k], mazo[i]]; }
+        const base = M.buscar(st, 2).score;
+        let mejor = null;
+        for (const j of mazo.slice(0, 3))
+          for (const op of j.opciones(st, ctx)) {
+            const r = M.buscar(op.estado, 2);
+            if (!r.move) continue;
+            const puntos = r.score + (j.bono ? j.bono(op) : 0);
+            if (!mejor || puntos > mejor.puntos) mejor = { op, puntos, de: j };
+          }
+        if (!mejor || mejor.puntos - base < paciencia(espera, 60, 10)) return null;
+        mejor.op.imita = mejor.de.nombre; mejor.op.ganancia = mejor.puntos - base;
+        return mejor.op;
+      },
+      fraseTrampa: op => 'Esta se la enseñé yo ' + (/^(La |Reina|Bruja)/.test(op.imita) ? 'a la ' : 'al ') + op.imita.replace(/^(El|La) /, '') + '.' });
+
+    /* ---------- ¿Conviene usar la trampa ahora? ---------- */
   function decidir(jefe, st, espera, ctx) {
     ctx = ctx || {};
     if (jefe.decidirPropio) return jefe.decidirPropio(st, espera, ctx);
@@ -429,6 +731,17 @@
     return mejor.op.ganancia >= jefe.umbral(espera) ? mejor.op : null;
   }
 
+  /* Las trampas que se hacen DESPUÉS de mover (te atan las manos para tu turno): con el tablero ya en tu turno. */
+  const decidirDespues = (jefe, st, espera) => (jefe.decidirDespues ? jefe.decidirDespues(st, espera) : null);
+
+  /* Tus Dados cargados: la clase de pieza que peor le viene mover al jefe (null si le da igual). */
+  function dadoPara(st) {
+    const negras = M.clonar(st); negras.turn = 1; negras.ep = -1;
+    if (M.atacada(negras, M.rey(negras, 0), 1)) return null;
+    const p = peorGrupo(negras, m => M.tipo(m.piece));
+    return p ? p.clave : null;
+  }
+
   /* Cinco niveles. prof = jugadas que calcula por adelantado; ruido = cuánto se equivoca al comparar;
      azar = probabilidad de mover cualquier cosa; extra = turnos de más que tarda en cargar la trampa. */
   const niveles = [
@@ -439,18 +752,17 @@
     { nombre: 'Complicadísimo', prof: 4, ruido: 0, azar: 0, extra: 0 }
   ];
 
-  /* La jugada normal del jefe según el nivel. vetada = una jugada que no puede repetir (se la deshicieron). */
-  function jugada(st, nivel, vetada) {
-    const n = niveles[nivel], igual = m => !!vetada && m.from === vetada.from && m.to === vetada.to;
-    if (n.azar && Math.random() < n.azar) {
-      const ms = M.legales(st).filter(m => !igual(m));
-      if (ms.length) return ms[Math.floor(Math.random() * ms.length)];
-    }
+  /* La jugada normal del jefe según el nivel. vetada = una jugada que no puede repetir (se la deshicieron).
+     filtro = solo puede jugar las que lo pasen (tus Hilos, tus Dados, huir de tu Rayo); si ninguna pasa, no cuenta. */
+  function jugada(st, nivel, vetada, filtro) {
+    const n = niveles[nivel], vale = m => !(vetada && m.from === vetada.from && m.to === vetada.to) && (!filtro || filtro(m));
+    const todas = M.legales(st), buenas = todas.filter(vale);
+    if (filtro && !buenas.length) return jugada(st, nivel, vetada);
+    if (n.azar && Math.random() < n.azar && buenas.length) return buenas[Math.floor(Math.random() * buenas.length)];
     const mejor = M.buscar(st, n.prof, n.ruido).move;
-    if (!mejor || !igual(mejor)) return mejor;
+    if (!mejor || vale(mejor)) return mejor;
     let otra = null, puntos = -Infinity;                       // la mejor de las que sí puede jugar
-    for (const m of M.legales(st)) {
-      if (igual(m)) continue;
+    for (const m of buenas) {
       const v = -M.buscar(M.mover(st, m), Math.max(1, n.prof - 1), 0).score + Math.random() * n.ruido;
       if (v > puntos) { puntos = v; otra = m; }
     }
@@ -483,7 +795,22 @@
     inframundo: { nombre: 'Resurrección', texto: 'Revive tu mejor pieza capturada.', pide: 'Toca dónde revive' },
     relojero: { nombre: 'Rebobinar', texto: 'Deshace su última jugada: tiene que elegir otra.', directo: true },
     bruja: { nombre: 'Trueque', texto: 'Intercambia de lugar dos piezas suyas.', pide: 'Toca dos piezas suyas' },
-    sirena: { nombre: 'Canto', texto: 'Jala una pieza suya una casilla hacia ti.', pide: 'Toca una pieza suya' }
+    sirena: { nombre: 'Canto', texto: 'Jala una pieza suya una casilla hacia ti.', pide: 'Toca una pieza suya' },
+    hielo: { nombre: 'Ventisca', texto: 'Una pieza suya resbala en línea recta hasta chocar.', pide: 'Toca una pieza suya y luego adónde resbala' },
+    bufon: { nombre: 'Burla', texto: 'Una pieza suya baja de rango: dama, torre, alfil, caballo, peón.', pide: 'Toca una pieza suya' },
+    espejista: { nombre: 'Reflejo', texto: 'Intercambia de lugar dos piezas tuyas.', pide: 'Toca dos piezas tuyas' },
+    titiritero: { nombre: 'Hilos', texto: 'En su turno solo puede mover la pieza que tú elijas.', pide: 'Toca una pieza suya' },
+    tejedora: { nombre: 'Telaraña', texto: 'Atrapa una pieza suya y a sus vecinas de al lado durante 2 turnos.', pide: 'Toca una pieza suya' },
+    volcan: { nombre: 'Lava', texto: 'La lava se traga un peón suyo y cierra esa casilla 3 turnos.', pide: 'Toca un peón suyo' },
+    dama: { nombre: 'Paso fantasma', texto: 'Una torre, alfil o dama tuya atraviesa lo que tenga delante, sin capturar.', pide: 'Toca tu pieza y luego adónde va' },
+    topo: { nombre: 'Túnel', texto: 'Un peón tuyo sale por otra casilla de su misma fila.', pide: 'Toca un peón tuyo y luego dónde sale' },
+    tahur: { nombre: 'Dados cargados', texto: 'En su turno solo puede mover la clase de pieza que peor le venga.', directo: true },
+    hojalata: { nombre: 'Refuerzo', texto: 'Aparece un peón tuyo en tu segunda fila.', pide: 'Toca una casilla vacía de tu segunda fila' },
+    tormenta: { nombre: 'Rayo', texto: 'Marca una pieza suya: si sigue ahí en tu próximo turno, el rayo la destruye.', pide: 'Toca una pieza suya' },
+    alquimista: { nombre: 'Transmutación', texto: 'Funde dos peones tuyos vecinos en una torre.', pide: 'Toca el peón que se funde y luego el que se vuelve torre' },
+    enjambre: { nombre: 'Enjambre', texto: 'Todos tus peones que puedan avanzan un paso.', directo: true },
+    gigante: { nombre: 'Empujón', texto: 'Empuja una fila entera una casilla hacia un lado.', pide: 'Toca la casilla vacía de la orilla hacia donde empujas' },
+    tramposo: { nombre: 'Comodín', texto: 'Usa al azar el poder de otro jefe.', directo: true }
   };
 
   function misOpciones(id, st, ctx) {
@@ -539,6 +866,15 @@
         if (sq === 63) n.castle &= ~4;
         agrega(n, [sq], { de: sq, a: sq - 8, pieza: M.tipo(b[sq]) });
       }
+    } else if (id === 'titiritero') {
+      for (let sq = 0; sq < 64; sq++) if (suyas(sq)) agrega(M.clonar(st), [sq], { obliga: { sq }, pieza: M.tipo(b[sq]) });
+    } else if (id === 'tormenta') {
+      for (let sq = 0; sq < 64; sq++) if (suyas(sq)) agrega(M.clonar(st), [sq], { sq, pieza: M.tipo(b[sq]) });
+    } else if (id === 'tahur') {
+      const t = dadoPara(st);
+      if (t) agrega(M.clonar(st), [], { obliga: { tipo: t }, pieza: t });
+    } else if (MOLDES[id]) {
+      for (const o of MOLDES[id](st, 0)) agrega(o.n, o.toca, o.extra);
     }
     return out;
   }
@@ -582,12 +918,57 @@
     bruja: { suelo: 'lodo', colores: ['#3a3a26', '#1c2014', '#525236', '#9be03a'],
       cosas: [['charco', 4, ['#2a3a1e', '#141c10', '#9be03a']], ['nenufar', 7, ['#5a9a3a', '#2c5a24', '#a0d860']], ['hongo', 4, ['#8a4aa0', '#4a2460', '#f0d8ff']]],
       clima: [{ tipo: 'sube', n: 8, vel: .35, colores: ['200,255,110', '120,215,60'] }, { tipo: 'flota', n: 6, colores: ['182,242,58', '230,255,170'] }] },
+    hielo: { suelo: 'losas', colores: ['#5a86a8', '#2c4a66', '#86b4d0', '#d8f4ff'],
+      cosas: [['grieta', 6, ['#d8f4ff', '#1c344a', '#ffffff']], ['piedra', 8, ['#b0dcf0', '#5a90b4', '#ffffff']]],
+      clima: [{ tipo: 'cae', n: 16, vel: .5, colores: ['255,255,255', '200,232,250'] }] },
+    bufon: { suelo: 'alfombra', colores: ['#5a1c5a', '#34103a', '#7a2c6a', '#e0b040'],
+      cosas: [['petalo', 12, ['#ff5a7a', '#a02848', '#ffc0cc']], ['petalo', 10, ['#e0b040', '#906818', '#fff0a0']], ['estrella', 4, ['#e0b040', '#a87020', '#fff0a0']]],
+      clima: [{ tipo: 'cae', n: 10, vel: .5, forma: 'hoja', colores: ['255,90,122', '224,176,64', '150,90,220'] }] },
+    espejista: { suelo: 'losas', colores: ['#3a3470', '#1c1840', '#544c94', '#e070ff'],
+      cosas: [['grieta', 5, ['#e070ff', '#140e2c', '#ffffff']], ['runa', 3, ['#e070ff']], ['piedra', 6, ['#b8c0e8', '#6a70a8', '#ffffff']]],
+      clima: [{ tipo: 'flota', n: 10, colores: ['224,112,255', '200,210,255'] }] },
+    titiritero: { suelo: 'tablones', colores: ['#5a2c28', '#2c1414', '#74403a', '#c9933a'],
+      cosas: [['moneda', 6, ['#c03030', '#701818', '#ff8a8a']], ['moneda', 5, ['#3a5a9a', '#1c2c56', '#8ab0ff']], ['hueso', 3, ['#c8a070', '#7a5a34', '#f0d0a0']]],
+      clima: [{ tipo: 'flota', n: 8, colores: ['255,200,150', '200,140,100'] }] },
+    tejedora: { suelo: 'losas', colores: ['#3c2430', '#1c1018', '#56364a', '#ff3a5a'],
+      cosas: [['piedra', 7, ['#e0d8dc', '#9a8a94', '#ffffff']], ['hueso', 5, ['#d9d2c0', '#8a8272', '#ffffff']], ['runa', 2, ['#ff3a5a']]],
+      clima: [{ tipo: 'flota', n: 9, colores: ['240,232,236', '180,170,176'] }] },
+    volcan: { suelo: 'losas', colores: ['#3a2420', '#180c0a', '#52342c', '#ff7a20'],
+      cosas: [['grieta', 7, ['#ff8a30', '#140604', '#fff0a0']], ['piedra', 7, ['#4a3430', '#221412', '#6a4a40']]],
+      clima: [{ tipo: 'sube', n: 14, vel: .7, colores: ['255,200,90', '255,122,32', '150,50,20'] }] },
+    dama: { suelo: 'losas', colores: ['#56646e', '#2a343c', '#74848e', '#bfe0ff'],
+      cosas: [['petalo', 12, ['#f0f4f8', '#a8b4c0', '#ffffff']], ['hueso', 4, ['#d9d2c0', '#8a8272', '#ffffff']], ['hoja', 6, ['#8a8a70', '#4a4a38', '#b0b090']]],
+      clima: [{ tipo: 'cae', n: 9, vel: .4, forma: 'hoja', colores: ['240,244,248', '190,210,230'] }] },
+    topo: { suelo: 'lodo', colores: ['#4a3422', '#241810', '#644a30', '#5ae08a'],
+      cosas: [['piedra', 7, ['#7a6a58', '#3c3228', '#a8947c']], ['moneda', 6, ['#5ae08a', '#1c7a44', '#c0ffd8']], ['hongo', 4, ['#c89a4a', '#6a4a1c', '#fff0c0']]],
+      clima: [{ tipo: 'cae', n: 8, vel: .7, colores: ['150,116,80', '100,74,48'] }] },
+    tahur: { suelo: 'alfombra', colores: ['#1e4a34', '#0e2a1c', '#2c6446', '#d0a840'],
+      cosas: [['moneda', 9, ['#e8b23a', '#a86a1c', '#fff0a8']], ['moneda', 6, ['#d03a3a', '#7a1818', '#ff9090']], ['moneda', 4, ['#e8e8f0', '#8a8a9a', '#ffffff']]],
+      clima: [{ tipo: 'flota', n: 8, colores: ['255,207,74', '200,160,60'] }] },
+    hojalata: { suelo: 'placas', colores: ['#5a5e66', '#2c3036', '#7a808a', '#d0a840'],
+      cosas: [['engrane', 6, ['#d9a53c', '#8a5a1c', '#ffe6a0']], ['engrane', 5, ['#a8b0b8', '#5a6068', '#e0e6ea']], ['moneda', 4, ['#c03030', '#701818', '#ff8a8a']]],
+      clima: [{ tipo: 'flota', n: 8, colores: ['255,201,74', '255,240,190'] }] },
+    tormenta: { suelo: 'losas', colores: ['#3c3c6a', '#1c1c3a', '#56568c', '#d0b050'],
+      cosas: [['grieta', 5, ['#c8a8ff', '#12102a', '#ffffff']], ['piedra', 6, ['#7a7aa8', '#3c3c60', '#b0b0d8']], ['runa', 2, ['#b48cff']]],
+      clima: [{ tipo: 'cae', n: 20, vel: 1.6, colores: ['150,170,230', '110,130,200'] }] },
+    alquimista: { suelo: 'tablones', colores: ['#3c3426', '#1c1810', '#524834', '#8cff4a'],
+      cosas: [['charco', 4, ['#2a4a1c', '#142a0c', '#8cff4a']], ['moneda', 5, ['#e8b23a', '#a86a1c', '#fff0a8']], ['hongo', 4, ['#6aa03a', '#345a1c', '#e0ffc0']]],
+      clima: [{ tipo: 'sube', n: 10, vel: .4, forma: 'burbuja', colores: ['170,255,110', '110,200,70'] }] },
+    enjambre: { suelo: 'arena', colores: ['#b07a20', '#6a4410', '#d8a040', '#ffe080'],
+      cosas: [['charco', 4, ['#e0a020', '#a06a10', '#ffe080']], ['piedra', 6, ['#e8c060', '#a07820', '#fff0b0']], ['moneda', 4, ['#ffcf4a', '#b07a10', '#fff6c0']]],
+      clima: [{ tipo: 'flota', n: 12, colores: ['255,200,60', '60,40,10'] }] },
+    gigante: { suelo: 'musgo', colores: ['#44583a', '#222e1c', '#607850', '#d0c060'],
+      cosas: [['piedra', 10, ['#8a8a80', '#44443c', '#b8b8ac']], ['hueso', 5, ['#e0d8c0', '#8a8270', '#ffffff']], ['hoja', 6, ['#7a8a3a', '#3c4a1c', '#b0c060']]],
+      clima: [{ tipo: 'cae', n: 7, vel: .5, forma: 'hoja', colores: ['150,170,90', '110,120,60'] }] },
+    tramposo: { suelo: 'alfombra', colores: ['#5a1018', '#30080c', '#7a1c24', '#e0b040'],
+      cosas: [['moneda', 7, ['#e8b23a', '#a86a1c', '#fff0a8']], ['petalo', 10, ['#ff3a4a', '#8a1420', '#ff9aa0']], ['runa', 3, ['#ff3a4a']]],
+      clima: [{ tipo: 'sube', n: 12, vel: .6, colores: ['255,150,90', '255,58,74', '120,20,30'] }] },
     sirena: { suelo: 'arena', colores: ['#2c5a6a', '#16303e', '#40808a', '#8fe6e0'], flota: true,
       cosas: [['concha', 8, ['#e8c8d0', '#9a6a80', '#fff4f6']], ['estrella', 4, ['#e8744a', '#9a3a2c', '#ffb08a']], ['piedra', 5, ['#4a7a82', '#24444c', '#7ab0b4']]],
       clima: [{ tipo: 'sube', n: 14, vel: .6, forma: 'burbuja', colores: ['200,250,255', '120,220,235'] }] }
   };
 
-  const CORTES = { arena: .56, piedra: .6, conde: .5, cuervo: .6, bosque: .56, inframundo: .56, relojero: .52, bruja: .6, sirena: .58 };
+  const CORTES = { arena: .56, piedra: .6, conde: .5, cuervo: .6, bosque: .56, inframundo: .56, relojero: .52, bruja: .6, sirena: .58, topo: .7, tejedora: .64, enjambre: .6, gigante: .6 };
 
   lista.forEach(j => {
     j.piezas = j.retrato.replace('arte/', 'arte/piezas/');
@@ -596,7 +977,7 @@
     if (j.arena && CORTES[j.id]) j.arena.corte = CORTES[j.id];
   });
 
-  const Jefes = { lista, decidir, niveles, jugada, pasarTurno, poderes, misOpciones, premio, NOMBRE_PIEZA };
+  const Jefes = { lista, decidir, decidirDespues, dadoPara, niveles, jugada, pasarTurno, poderes, misOpciones, premio, NOMBRE_PIEZA };
   g.Jefes = Jefes;
   if (typeof module !== 'undefined' && module.exports) module.exports = Jefes;
 })(typeof globalThis !== 'undefined' ? globalThis : this);
